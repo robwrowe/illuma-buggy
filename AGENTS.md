@@ -366,6 +366,7 @@ framing details and pin assignments.
 Live Disney packets (arriving over UART from the scanner) are applied via the **MB rule
 engine** — presets / rule `sx`/`grp` / fades, with per-rule enable/disable and first-match
 priority. Global chase config was removed — do not reintroduce `mb_chase_config` or `five_point`.
+Segment overrides may set `rev` and `mi` per segment: omitted or `stored` inherits the segment map; `custom` true/false forces the value. There is no `default` mode, and the global source grid does not copy them.
 
 `clearOverride()` restores saved WLED state + single segment `start:0 stop:100`.
 
@@ -412,6 +413,8 @@ npm install
 ```
 
 Open http://localhost:5173/illuma-buggy/ (Vite uses `/illuma-buggy/` base path to match GitHub Pages).
+
+Selective config import lives in `web/src/lib/configImport/` (`catalog.ts` reference graph, `plan.ts` merge). Import opens a merge modal for chosen items plus missing dependencies; Replace everything is still available. Profiles can also start from a blank config.
 
 ```bash
 npm run build    # output in dist/

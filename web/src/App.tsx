@@ -3,6 +3,8 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import { AppShell, Box, Button, Group, Modal, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { useDisclosure, useLocalStorage, useMediaQuery } from '@mantine/hooks';
 
+import { BlankProfilePanel } from './components/board/BlankProfilePanel';
+import { ImportConfigModal } from './components/board/ImportConfigModal';
 import { HeaderTabs } from './components/header/Header';
 
 import { WandLabTab } from './components/ble/WandLabTab';
@@ -14,7 +16,7 @@ import { PresetsTab } from './components/presets/PresetsTab';
 import { ShotBoxPage } from './components/presets/ShotBoxPage';
 import { SettingsTab } from './components/settings/SettingsTab';
 import { ShowsTab } from './components/shows/ShowsTab';
-import { LS_KEY, LS_PROFILES, migrateConfig } from './lib/config';
+import { LS_KEY, LS_PRE_IMPORT, LS_PROFILES, migrateConfig } from './lib/config';
 import { loadGoogleMaps } from './lib/googleMaps';
 import { tabFromPathname } from './lib/routes';
 import type { AppData, AppDataUpdate } from './types/app';
@@ -50,6 +52,8 @@ export function App() {
   });
   const [keyInput, setKeyInput] = useState(mapsKey);
   const [newProfileName, setNewProfileName] = useState('');
+  const [importJob, setImportJob] = useState<{ fileName: string; raw: unknown; data: AppData } | null>(null);
+  const [importUndo, setImportUndo] = useState<AppData | null>(null);
   // Prompt for Maps key only when visiting Map without a key configured.
   const keyModalOpened = tab === 'map' && !mapsKey;
 
@@ -133,13 +137,58 @@ export function App() {
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
-        replaceData(migrateConfig(JSON.parse(String(ev.target?.result || ''))));
-        alert('Imported!');
+        const raw = JSON.parse(String(ev.target?.result || ''));
+        setImportJob({ fileName: file.name, raw, data: migrateConfig(raw) });
       } catch {
         alert('Invalid file');
       }
     };
     reader.readAsText(file);
+  };
+
+  const applyImport = (next: AppData) => {
+    try {
+      localStorage.setItem(LS_PRE_IMPORT, JSON.stringify(data));
+    } catch {
+      /* ignore quota */
+    }
+    setImportUndo(data);
+    replaceData(next);
+    setImportJob(null);
+  };
+
+  const undoLastImport = () => {
+    if (!importUndo) return;
+    replaceData(importUndo);
+    setImportUndo(null);
+    try {
+      localStorage.removeItem(LS_PRE_IMPORT);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const createBlankProfile = (
+    blank: AppData,
+    meta: { saveBackup: boolean; backupName: string; blankProfileName: string },
+  ) => {
+    let updated = { ...profiles };
+    if (meta.saveBackup && meta.backupName) {
+      updated = { ...updated, [meta.backupName]: { ...data, savedAt: new Date().toISOString() } };
+    }
+    if (meta.blankProfileName) {
+      const blankName = meta.saveBackup && meta.blankProfileName === meta.backupName
+        ? `${meta.blankProfileName} (blank)`
+        : meta.blankProfileName;
+      updated = { ...updated, [blankName]: { ...blank, savedAt: new Date().toISOString() } };
+    }
+    if (updated !== profiles) {
+      setProfiles(updated);
+      localStorage.setItem(LS_PROFILES, JSON.stringify(updated));
+    }
+    setNewProfileName('');
+    replaceData(blank);
+    closeProfiles();
   };
 
   return (
@@ -231,7 +280,33 @@ export function App() {
 
       {showBoardSync && <BoardSyncModal data={data} onClose={() => setShowBoardSync(false)} />}
 
-      <Modal opened={profilesOpened} onClose={closeProfiles} title="🗂 Profiles" size="md">
+      {importJob && (
+        <ImportConfigModal
+          fileName={importJob.fileName}
+          raw={importJob.raw}
+          incoming={importJob.data}
+          current={data}
+          onClose={() => setImportJob(null)}
+          onApply={applyImport}
+        />
+      )}
+
+      {importUndo && (
+        <Paper
+          shadow="md"
+          p="xs"
+          withBorder
+          style={{ position: 'fixed', bottom: 16, right: 16, zIndex: 300 }}
+        >
+          <Group gap="xs">
+            <Text size="sm">Imported.</Text>
+            <Button size="xs" onClick={undoLastImport}>Undo</Button>
+            <Button size="xs" variant="subtle" onClick={() => setImportUndo(null)}>Dismiss</Button>
+          </Group>
+        </Paper>
+      )}
+
+      <Modal opened={profilesOpened} onClose={closeProfiles} title="🗂 Profiles" size="lg">
         <Stack gap="md">
           <Text size="xs" c="dimmed">
             Profiles save your full config to a named slot in browser storage — load one before you
@@ -295,6 +370,7 @@ export function App() {
               </Paper>
             ))
           )}
+          <BlankProfilePanel data={data} profileName={newProfileName} onCreate={createBlankProfile} />
         </Stack>
       </Modal>
     </AppShell>

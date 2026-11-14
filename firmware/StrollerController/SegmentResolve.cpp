@@ -453,6 +453,19 @@ void applySegmentOverridesOntoWled(JsonObject wled, JsonObject segMap,
     applySx();
     applyIx();
     applyBlend();
+    // rev/mi: bare bool (compact rules) or {mode,value} (verbose presets).
+    // stored / "d" / anything else inherits the map-seeded value.
+    auto applyFlip = [&](const char* key) {
+      if (!ov.containsKey(key)) return;
+      JsonVariant vv = ov[key];
+      if (vv.is<bool>()) { seg[key] = vv.as<bool>(); return; }
+      if (vv.is<JsonObject>()) {
+        const char* mode = vv["mode"] | "stored";
+        if (strcmp(mode, "custom") == 0 && vv["value"].is<bool>()) seg[key] = vv["value"].as<bool>();
+      }
+    };
+    applyFlip("rev");
+    applyFlip("mi");
     {
       int defC1 = 128, defC2 = 128, defC3 = 16;
       bool defO1 = false, defO2 = false, defO3 = false;

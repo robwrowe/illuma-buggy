@@ -43,17 +43,26 @@ Do **not** compact for editor preview, normalize, or export JSON — those stay 
 ```
 
 Supported scalar override fields: `fx`, `pal`, `sx`, `ix`, `blend`, `c1`, `c2`
-(0–255), `c3` (0–31), `o1`, `o2`, `o3` (bool). `default` on `c*`/`o*` writes WLED
+(0–255), `c3` (0–31), `o1`, `o2`, `o3` (bool), `rev`, `mi` (bool). `default` on `c*`/`o*` writes WLED
 defaults (`c1`/`c2`=128, `c3`=16, `o*`=false); on `fx`/`pal`/`sx`/`ix` it uses
 `rule.effect`.
+
+`rev` (reverse) and `mi` (mirror) are per-segment. They have no `default` mode
+(the global look has neither flag) and packet extracts cannot target them.
+
+| Verbose `rev` / `mi` | Wire |
+|---|---|
+| `stored`, missing, or any other mode | **Omit** the key (inherit the segment map) |
+| `custom` with boolean `value` | Bare boolean. `false` forces the flag off even when the map has it on |
+| `"d"` | Not used. Firmware ignores it and keeps the map-seeded value |
 
 ### Compact (wire)
 
 | Verbose mode | Wire encoding |
 |--------------|---------------|
 | `stored` / `extract` / missing | **Omit** the key (firmware = no-op / leave map value) |
-| `default` | Bare sentinel string `"d"` (apply rule effect for that field) |
-| `custom` | Bare value (number / blend string / etc.) — no `{mode,value}` wrapper |
+| `default` | Bare sentinel string `"d"` (apply rule effect for that field). Not valid for `rev` / `mi` |
+| `custom` | Bare value (number / bool / blend string) — no `{mode,value}` wrapper. `rev: false` and `mi: false` are kept |
 | `colors` | Only custom slots: `[{ "i": slotIndex, "v": "#rrggbb" }, ...]` |
 
 ```json

@@ -75,6 +75,10 @@ export interface PresetSegmentOverride {
   o2?: PresetOverrideEntry;
   o3?: PresetOverrideEntry;
   blend?: PresetOverrideEntry;
+  /** Inherit (stored / omitted) or force reverse. No default mode. */
+  rev?: PresetOverrideEntry;
+  /** Inherit (stored / omitted) or force mirror. No default mode. */
+  mi?: PresetOverrideEntry;
   colors?: PresetOverrideEntry[];
 }
 
@@ -352,6 +356,12 @@ export function buildRecalledSegment(
     (['of', 'grp', 'spc', 'bm', 'rev', 'mi', 'bri', 'on'] as const).forEach(k => {
       if (seg[k] !== undefined && seg[k] !== null) {
         (out as unknown as Record<string, unknown>)[k] = seg[k];
+      }
+    });
+    (['rev', 'mi'] as const).forEach(k => {
+      const entry = overrideEntry?.[k];
+      if (entry?.mode === 'custom' && typeof entry.value === 'boolean') {
+        (out as unknown as Record<string, unknown>)[k] = entry.value;
       }
     });
     // Blend lives in segmentOverrides as {mode,value} (string id or numeric bm).
