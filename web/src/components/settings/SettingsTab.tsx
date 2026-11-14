@@ -365,7 +365,21 @@ export function SettingsTab({ data, update, sheetsEndpoint = '', setSheetsEndpoi
           <AppButton
             variant="default"
             size="sm"
-            onClick={() => update({ mbMapping: JSON.parse(JSON.stringify(DEFAULT_MB_MAPPING)) })}
+            onClick={() => {
+              const rules = mb.rules?.length || 0;
+              const maps = mb.segmentMaps?.length || 0;
+              const timing = mb.timingModels?.length || 0;
+              const lines = [
+                rules ? `${rules} rule${rules === 1 ? '' : 's'}` : '',
+                maps ? `${maps} segment map${maps === 1 ? '' : 's'}` : '',
+                timing ? `${timing} timing model${timing === 1 ? '' : 's'}` : '',
+              ].filter(Boolean);
+              const body = lines.length
+                ? `This replaces:\n${lines.map((line) => `• ${line}`).join('\n')}\n• the color palette, random pool, and parade detection`
+                : 'The mapping is already the built-in defaults.';
+              if (!confirm(`Reset BLE mapping to the built-in defaults?\n\n${body}`)) return;
+              update({ mbMapping: JSON.parse(JSON.stringify(DEFAULT_MB_MAPPING)) });
+            }}
             mt="md"
           >
             Reset BLE mapping to defaults
