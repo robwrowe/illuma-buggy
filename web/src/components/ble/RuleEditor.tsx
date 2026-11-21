@@ -91,6 +91,7 @@ import { sendHex, stripCompanyId } from '../../lib/ble/wandSimClient';
 import { rgbToHex } from '../../lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { ColorSwatch } from '../shared/ColorSwatch';
+import { DirectWledFirePanel } from './DirectWledFirePanel';
 import { RulePriorityDrawer } from './RulePriorityDrawer';
 
 const CMP_OP_OPTS = [
@@ -2683,6 +2684,9 @@ function RuleCard({
   onEditMaps,
   onEditTimingModels,
   previewMatchCount = null,
+  paletteColors = [],
+  wledIp = '',
+  onWledIpChange,
 }) {
   const timing = rule.timing || createEmptyRuleTiming();
   const fallbackDuration = rule.fallbackDuration || createEmptyFallbackDuration();
@@ -2907,6 +2911,15 @@ function RuleCard({
               )}
             </Stack>
           )}
+
+          <DirectWledFirePanel
+            rule={rule}
+            presets={presets}
+            segmentMaps={segmentMaps}
+            colors={paletteColors}
+            wledIp={wledIp}
+            onWledIpChange={onWledIpChange}
+          />
 
           <SearchableSelect
             label="Segment Map"
@@ -4287,6 +4300,8 @@ export function RuleEditor({
   onEditMaps,
   onEditTimingModels,
   simIp = '',
+  wledIp = '',
+  onWledIpChange,
 }) {
   const mapping = useMemo(() => normalizeMbMapping(mb), [mb]);
   const rules = mapping.rules || [];
@@ -4428,6 +4443,9 @@ export function RuleEditor({
             paletteOptions={paletteOptions}
             onEditMaps={onEditMaps}
             onEditTimingModels={onEditTimingModels}
+            paletteColors={mapping.colors || []}
+            wledIp={wledIp}
+            onWledIpChange={onWledIpChange}
             previewMatchCount={
               previewCounts &&
               rule.id != null &&

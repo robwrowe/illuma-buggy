@@ -98,6 +98,11 @@ export function SettingsTab({ data, update, sheetsEndpoint = '', setSheetsEndpoi
               onEditMaps={() => setBleTab('segmentMaps')}
               onEditTimingModels={() => setBleTab('timingModels')}
               simIp={(data.wandLab || DEFAULT_DATA.wandLab).simIp || ''}
+              wledIp={wledIp}
+              onWledIpChange={(v) => {
+                setWledIp(v);
+                if (v.trim()) localStorage.setItem('wled-ip', v.trim());
+              }}
             />
           )}
 
