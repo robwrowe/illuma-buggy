@@ -289,6 +289,11 @@ export function buildRecalledSegment(seg, global, should, m, index, overrideEntr
     ['of', 'grp', 'spc', 'bm', 'rev', 'mi', 'bri', 'on'].forEach((k) => {
       if (seg[k] !== undefined && seg[k] !== null) out[k] = seg[k];
     });
+    // rev/mi custom overrides force the value. stored / anything else inherits the map.
+    ['rev', 'mi'].forEach((k) => {
+      const entry = overrideEntry?.[k];
+      if (entry?.mode === 'custom' && typeof entry.value === 'boolean') out[k] = entry.value;
+    });
     // Blend lives in segmentOverrides as {mode,value} (string id or numeric bm).
     // Map seeding only copies seg.bm — apply the override here (mirrors firmware).
     const blendEntry = overrideEntry?.blend;

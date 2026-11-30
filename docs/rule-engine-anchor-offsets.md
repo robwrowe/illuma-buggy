@@ -116,3 +116,6 @@ Which `byte` / `occurrence` / `deltaBytes` values are *correct* for a given opco
 is **research / hypothesis status** — validate per-opcode via Wand Lab → Analyze (byte
 tagging) and packet sweeps. Do not assume marker constants from this doc without capture
 evidence.
+
+Selective import appends rule priorities and leaves anchor offsets on the imported
+rules as authored. See [rule-exclusivity-checklist.md](./rule-exclusivity-checklist.md).

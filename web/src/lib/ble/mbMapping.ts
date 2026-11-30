@@ -645,7 +645,11 @@ export const SEG_OVERRIDE_MODES = ['default', 'stored', 'custom', 'extract', 'sw
 export const SEG_OVERRIDE_PROPS = [
   'fx', 'pal', 'sx', 'ix', 'blend',
   'c1', 'c2', 'c3', 'o1', 'o2', 'o3',
+  'rev', 'mi',
 ];
+
+/** Reverse / mirror. Per segment only — never copied by the global source template. */
+export const SEG_OVERRIDE_FLIP_PROPS = ['rev', 'mi'];
 
 /** WLED custom numeric params: c1/c2 8-bit, c3 5-bit (matches PresetsTab). */
 export const SEG_OVERRIDE_CUSTOM_NUM = {
@@ -658,6 +662,8 @@ export const SEG_OVERRIDE_CUSTOM_BOOL = {
   o1: { def: false, label: 'Option 1' },
   o2: { def: false, label: 'Option 2' },
   o3: { def: false, label: 'Option 3' },
+  rev: { def: false, label: 'Reverse' },
+  mi: { def: false, label: 'Mirror' },
 };
 
 export function createEmptyPropOverride(mode = 'stored') {
@@ -677,6 +683,8 @@ export function createEmptySegmentOverride() {
     o1: createEmptyPropOverride('stored'),
     o2: createEmptyPropOverride('stored'),
     o3: createEmptyPropOverride('stored'),
+    rev: createEmptyPropOverride('stored'),
+    mi: createEmptyPropOverride('stored'),
     colors: [
       createEmptyPropOverride('stored'),
       createEmptyPropOverride('stored'),
@@ -740,24 +748,40 @@ export function normalizeSegmentOverrides(raw) {
     if (segId === '_meta') return;
     const n = createEmptySegmentOverride();
     SEG_OVERRIDE_PROPS.forEach((prop) => {
-      if (ov[prop]) {
-        n[prop] = normalizePropOverride(ov[prop]);
-        if (prop === 'blend' && n[prop].mode === 'custom') {
-          n[prop] = { mode: 'custom', value: normalizeBlendModeId(n[prop].value) };
+      const rawProp = ov[prop];
+      if (rawProp === undefined || rawProp === null) return;
+      // Compact wire stores custom bools as bare true/false. `false` is real.
+      if (typeof rawProp === 'boolean' && SEG_OVERRIDE_CUSTOM_BOOL[prop]) {
+        n[prop] = { mode: 'custom', value: rawProp };
+        return;
+      }
+      if (!rawProp || typeof rawProp !== 'object') return;
+      // rev/mi have no global look, so default/extract/swatch collapse to inherit.
+      if (SEG_OVERRIDE_FLIP_PROPS.includes(prop)) {
+        const entry = normalizePropOverride(rawProp);
+        if (entry.mode === 'custom' && typeof entry.value === 'boolean') {
+          n[prop] = { mode: 'custom', value: entry.value };
+        } else {
+          n[prop] = { mode: 'stored' };
         }
-        if (n[prop].mode === 'custom' && SEG_OVERRIDE_CUSTOM_NUM[prop]) {
-          const meta = SEG_OVERRIDE_CUSTOM_NUM[prop];
-          const raw = Number(n[prop].value);
-          n[prop] = {
-            mode: 'custom',
-            value: Number.isFinite(raw)
-              ? Math.min(meta.max, Math.max(meta.min, Math.round(raw)))
-              : meta.def,
-          };
-        }
-        if (n[prop].mode === 'custom' && SEG_OVERRIDE_CUSTOM_BOOL[prop]) {
-          n[prop] = { mode: 'custom', value: !!n[prop].value };
-        }
+        return;
+      }
+      n[prop] = normalizePropOverride(rawProp);
+      if (prop === 'blend' && n[prop].mode === 'custom') {
+        n[prop] = { mode: 'custom', value: normalizeBlendModeId(n[prop].value) };
+      }
+      if (n[prop].mode === 'custom' && SEG_OVERRIDE_CUSTOM_NUM[prop]) {
+        const meta = SEG_OVERRIDE_CUSTOM_NUM[prop];
+        const raw = Number(n[prop].value);
+        n[prop] = {
+          mode: 'custom',
+          value: Number.isFinite(raw)
+            ? Math.min(meta.max, Math.max(meta.min, Math.round(raw)))
+            : meta.def,
+        };
+      }
+      if (n[prop].mode === 'custom' && SEG_OVERRIDE_CUSTOM_BOOL[prop]) {
+        n[prop] = { mode: 'custom', value: !!n[prop].value };
       }
     });
     if (Array.isArray(ov.colors)) {
@@ -918,13 +942,22 @@ export function getGlobalSegmentOverrideTemplate(segments, overrides) {
   return ovs[list[0].id] || createEmptySegmentOverride();
 }
 
-/** Write the same override object onto every segment in the map. */
-export function applySegmentOverrideToAll(segments, nextOv) {
+/**
+ * Write the same override object onto every segment in the map.
+ * `rev` / `mi` stay per segment: each row keeps its own entry from `existing`.
+ */
+export function applySegmentOverrideToAll(segments, nextOv, existing = {}) {
   const list = Array.isArray(segments) ? segments : [];
   const ov = { ...createEmptySegmentOverride(), ...(nextOv || {}) };
   const out = {};
   list.forEach((seg) => {
-    if (seg?.id) out[seg.id] = ov;
+    if (!seg?.id) return;
+    const prior = (existing && existing[seg.id]) || {};
+    const merged = { ...ov };
+    SEG_OVERRIDE_FLIP_PROPS.forEach((key) => {
+      merged[key] = prior[key] ? { ...prior[key] } : { mode: 'stored' };
+    });
+    out[seg.id] = merged;
   });
   return normalizeSegmentOverrides(out);
 }
@@ -948,7 +981,7 @@ export function patchGlobalSegmentProp(segments, overrides, propKey, entry) {
   } else {
     next[propKey] = entry;
   }
-  return applySegmentOverrideToAll(segments, next);
+  return applySegmentOverrideToAll(segments, next, overrides);
 }
 
 /**
@@ -970,7 +1003,9 @@ export function extractDrivenKeysForSegment(extracts, segId, segMaskAssignment =
       } else if (t.kind === 'segmentField' && t.segmentId === segId) {
         const field = typeof t.field === 'string' ? t.field.trim() : '';
         if (field === 'bm') keys.add('blend');
-        else if (SEG_OVERRIDE_PROPS.includes(field) || field === 'fx' || field === 'pal') keys.add(field);
+        else if (SEG_OVERRIDE_FLIP_PROPS.includes(field)) {
+          // Reverse / mirror are structural. Packet extracts cannot target them.
+        } else if (SEG_OVERRIDE_PROPS.includes(field) || field === 'fx' || field === 'pal') keys.add(field);
         else if (field) keys.add(field);
       } else if (t.kind === 'maskColor' || t.kind === 'color') {
         const mask = t.mask || t.segment || 'all';
@@ -1724,7 +1759,7 @@ export const SEG_OVERRIDE_DEFAULT_SENTINEL = 'd';
 /**
  * Compact segmentOverrides for BLE: omit stored/extract no-ops; custom → bare value;
  * default → sentinel "d". Colors only emit custom slots.
- * Boolean customs (o1–o3) keep `false` as a real custom value.
+ * Boolean customs (o1–o3, rev, mi) keep `false` as a real custom value.
  */
 export function compactSegmentOverrides(segmentOverrides) {
   if (!segmentOverrides || typeof segmentOverrides !== 'object') return undefined;

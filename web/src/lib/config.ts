@@ -9,6 +9,7 @@ import type { AppData } from '../types/app';
 import { normalizeTags } from './tags';
 import { normalizeShowBinding } from './map/themeParks';
 import { normalizeShowCue } from './cues';
+import { applySections, type SectionId } from './configImport/catalog';
 import {
   DEFAULT_DATA,
   compareVersions,
@@ -129,3 +130,32 @@ export function migrateConfig(raw: unknown): AppData {
 export const LS_KEY = 'illuma-buggy-active';
 
 export const LS_PROFILES = 'illuma-buggy-profiles';
+
+export const LS_PRE_IMPORT = 'illuma-buggy-pre-import';
+
+export interface BlankDataOptions {
+  /** Settings groups copied from `source` onto the blank config. */
+  keepSections?: SectionId[];
+  keepSavedColors?: boolean;
+  source?: AppData;
+}
+
+/**
+ * A fresh config: no presets, zones, rules, maps, parks, bindings, or cues.
+ * Timing models are the built-in defaults. Nothing here shares a reference
+ * with `DEFAULT_DATA`.
+ */
+export function makeBlankData(opts: BlankDataOptions = {}): AppData {
+  const cloned = JSON.parse(JSON.stringify(DEFAULT_DATA)) as AppData;
+  let blank = loadAppData(cloned);
+  if (opts.source && opts.keepSections?.length) {
+    blank = applySections(blank, opts.source, opts.keepSections);
+  }
+  if (opts.keepSavedColors && opts.source) {
+    blank = {
+      ...blank,
+      savedColors: (opts.source.savedColors || []).map((c) => ({ ...c, tags: c.tags ? [...c.tags] : undefined })),
+    };
+  }
+  return blank;
+}
