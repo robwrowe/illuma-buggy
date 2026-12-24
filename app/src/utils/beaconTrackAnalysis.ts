@@ -142,19 +142,14 @@ export function packetFingerprint(packet: BleCapturePacket): string {
   if (packet.tag === 'WAND-IDLE' || (p.length >= 4 && p[0] === 0x0F && p[1] === 0x11)) {
     return 'WAND-IDLE';
   }
-  if (packet.tag === 'PING' || (p.length >= 2 && p[0] === 0xCC && p[1] === 0x03)) {
+  if (packet.tag === 'PING' || p[0] === 0xCC) {
     return 'PING';
   }
-  if (p.length >= 5 && (p[0] === 0xE1 || p[0] === 0xE2) && p[2] === 0xE9) {
-    const opcode = ((p[3] ?? 0) << 8) | (p[4] ?? 0);
-    return `MB+:${opcode.toString(16)}`;
+  if (packet.tag === 'MB+' || packet.tag === 'SHOW') {
+    return `${packet.tag}:${p.slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join('')}`;
   }
-  if (p.length >= 2 && p[0] === 0xE9) {
-    const opcode = (p[0] << 8) | (p[1] ?? 0);
-    return `SHOW:${opcode.toString(16)}`;
-  }
-  if (packet.tag === 'STATUE?' || (p.length >= 1 && p[0] === 0xC4)) {
-    return `STATUE?:${p.slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('')}`;
+  if (packet.tag === 'C4' || p[0] === 0xC4) {
+    return `C4:${p.slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('')}`;
   }
   return `${packet.tag}:${p.slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('')}`;
 }

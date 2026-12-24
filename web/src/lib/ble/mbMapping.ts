@@ -476,6 +476,7 @@ export function createEmptyTimingModel(overrides = {}) {
   return {
     id: shortTimingModelId(),
     name: 'New timing model',
+    kind: 'v0v1',
     ...DEFAULT_TIMING_MODEL_VALUES,
     strobeEffect: createEmptyStrobeEffect(),
     speedBuckets: createEmptySpeedBuckets(),
@@ -488,7 +489,8 @@ export function defaultTimingModels() {
   return [
     createEmptyTimingModel({
       id: 'tm_default',
-      name: 'E9 05/09 standard',
+      name: 'MagicBand v0+v1',
+      kind: 'v0v1',
       ...DEFAULT_TIMING_MODEL_VALUES,
       strobeEffect: createEmptyStrobeEffect(),
     }),
@@ -587,6 +589,7 @@ export function normalizeTimingModel(raw, index = 0) {
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : shortTimingModelId(),
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : d.name,
+    kind: raw.kind === 'legacy' ? 'legacy' : 'v0v1',
     multNormal: clampPos(raw.multNormal, d.multNormal),
     multScaler: clampPos(raw.multScaler, d.multScaler),
     multExtended: clampPos(raw.multExtended, d.multExtended),

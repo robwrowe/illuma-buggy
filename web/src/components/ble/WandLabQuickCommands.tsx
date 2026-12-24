@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import {
   Button,
+  Checkbox,
   Group,
   Select,
   SimpleGrid,
@@ -7,8 +9,9 @@ import {
   Text,
 } from '@mantine/core';
 import { MB_SEGMENT_SIM_COMMAND, mbPaletteOptions } from '../../lib/ble/mbConstants';
-import { sendLine, stopShow } from '../../lib/ble/wandSimClient';
+import { getStatus, sendHex, sendLine, stopShow } from '../../lib/ble/wandSimClient';
 import { useWandLabUiState } from '../../lib/ble/wandLabUiState';
+import { CC_MODES, buildWakePacket, bytesToSpacedHex, type CcMode } from '../../lib/ble/mbShowProgram';
 
 const SW_FX_NAMES = [
   'rainbow', 'flash', 'sparkle', 'pulse', 'circle', 'fade', 'fade2', 'blink', 'palette5',
@@ -26,8 +29,21 @@ export function WandLabQuickCommands({ simIp, onStatus, sending, setSending }) {
   const [swFx, setSwFx] = useWandLabUiState('quick.swFx', 'rainbow');
   const [testSeg, setTestSeg] = useWandLabUiState('quick.testSeg', 'all');
   const [five, setFive] = useWandLabUiState('quick.five', () => ({ tl: '0', bl: '2', br: '21', tr: '8', c: '19' }));
+  const [wakeMode, setWakeMode] = useWandLabUiState('quick.wakeMode', 'bench');
+  const [wakeMarker, setWakeMarker] = useWandLabUiState('quick.wakeMarker', 0xe0);
+  const [heartbeat, setHeartbeat] = useState(true);
 
   const palOpts = mbPaletteOptions();
+
+  useEffect(() => {
+    const ip = (simIp || '').trim();
+    if (!ip) return;
+    let cancelled = false;
+    getStatus(ip).then((st) => {
+      if (!cancelled && typeof st?.wakeHeartbeat === 'boolean') setHeartbeat(st.wakeHeartbeat);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [simIp]);
   const runLine = async (line) => {
     const ip = (simIp || '').trim();
     if (!ip) { onStatus?.('Set simulator IP first'); return; }
@@ -41,6 +57,28 @@ export function WandLabQuickCommands({ simIp, onStatus, sending, setSending }) {
     } finally {
       setSending?.(false);
     }
+  };
+
+  const sendWake = async () => {
+    const ip = (simIp || '').trim();
+    if (!ip) { onStatus?.('Set simulator IP first'); return; }
+    const bytes = buildWakePacket(wakeMarker, (wakeMode || 'bench') as CcMode);
+    setSending?.(true);
+    onStatus?.('');
+    try {
+      await sendHex(ip, bytes);
+      setWakeMarker((wakeMarker + 1) > 0xe3 ? 0xe0 : wakeMarker + 1);
+      onStatus?.(`Sent wake ${bytesToSpacedHex(bytes)}`);
+    } catch (e) {
+      onStatus?.(e.message || 'Wake send failed');
+    } finally {
+      setSending?.(false);
+    }
+  };
+
+  const setHeartbeatEnabled = async (on: boolean) => {
+    setHeartbeat(on);
+    await runLine(on ? 'wake on' : 'wake off');
   };
 
   const stopAll = async () => {
@@ -57,6 +95,23 @@ export function WandLabQuickCommands({ simIp, onStatus, sending, setSending }) {
   return (
     <Stack gap="sm" mt="md">
       <Text size="xs" c="dimmed" fw={600} tt="uppercase">Quick commands (firmware /send line)</Text>
+      <Group grow wrap="wrap" align="flex-end">
+        <Select
+          label="Wake"
+          size="xs"
+          data={CC_MODES.filter((m) => m.id !== 'off').map((m) => ({ value: m.id, label: m.label }))}
+          value={wakeMode === 'off' ? 'bench' : wakeMode}
+          onChange={(v) => setWakeMode(v || 'bench')}
+        />
+        <Button size="xs" disabled={sending} onClick={sendWake}>
+          Send wake
+        </Button>
+      </Group>
+      <Checkbox
+        label="WandSimulator heartbeat wake (default on)"
+        checked={heartbeat}
+        onChange={(e) => setHeartbeatEnabled(e.currentTarget.checked)}
+      />
       <Group grow wrap="wrap" align="flex-end">
         <Select
           label="mb color"

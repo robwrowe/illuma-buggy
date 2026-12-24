@@ -4,6 +4,7 @@
  */
 // Dynamic decode graphs — typed incrementally.
 // @ts-nocheck
+import { decodeShowTiming, e9ProgramLabel, scale7To8 } from './mbTlv';
 
 /** @param {string} hex */
 export function hexToBytes(hex) {
@@ -61,6 +62,8 @@ export function opcodeToHex(op) {
 export function deriveOpcodeFromHex(hex) {
   const payload = disneyPayload(hexToBytes(hex));
   if (payload.length < 2) return '';
+  const label = e9ProgramLabel(payload);
+  if (label) return label;
   const e9 = extractE9Opcode(payload);
   if (e9 != null) return opcodeToHex(e9);
   if (payload[0] === 0xcd || payload[0] === 0xcf) {
@@ -158,6 +161,7 @@ function previewChannelGroupRgb(channelGroup, payloadBytes) {
         Number(ch.bitCount ?? (scale === 'direct8' ? 8 : 6)),
       );
     if (scale === 'bitReplicate6to8') return scale6To8(raw);
+    if (scale === 'times2') return scale7To8(raw);
     return raw & 0xff;
   };
   return [one('r'), one('g'), one('b')];
@@ -869,7 +873,33 @@ export function strobeSxFromFlashRateHz(flashRateHz) {
  * @param {number} [cooldownSec=2]
  * @param {object|null} [model] normalized timing model (or null for firmware defaults)
  */
-export function computeTimingLifecycle(byte, cooldownSec = 2, model = null) {
+export function computeTimingLifecycle(byte, cooldownSec = 2, model = null, v0 = null) {
+  if (model?.kind === 'v0v1' || v0 != null) {
+    const timing = decodeShowTiming(v0 == null ? 0 : v0, byte);
+    const onSec = (timing.durationMs - timing.fadeSec * 1000) / 1000;
+    const stretchSec = timing.fadeSec;
+    const cooldown = Number.isFinite(cooldownSec) ? Math.max(0, Number(cooldownSec)) : 2;
+    return {
+      raw: byte & 0xff,
+      v0: v0 == null ? 0 : v0 & 0xff,
+      t: byte & 0x0f,
+      fadeBits: (byte >> 4) & 0x03,
+      scaler: false,
+      extended: false,
+      onSec,
+      stretchSec,
+      fadeSec: stretchSec,
+      fadeCurve: 'linear',
+      cooldownSec: cooldown,
+      totalSec: onSec + stretchSec + cooldown,
+      strobe: null,
+      speedBucket: null,
+      delayMs: timing.delayMs,
+      holdSec: timing.holdSec,
+      frameMs: timing.frameMs,
+      plays: timing.plays,
+    };
+  }
   const decoded = decodeTimingByte(byte);
   const { t, fadeBits, scaler, extended } = decoded;
   const m = model && typeof model === 'object' ? model : null;
@@ -995,7 +1025,8 @@ export function resolveTimingDerivedValue(rule, payloadBytes, timingModels = [],
     return resolveFlashRateHz(rule, payloadBytes, timingModels);
   }
   if (source === 'timingOnSec' || source === 'timingFadeSec') {
-    const life = computeTimingLifecycle(byte, timing.cooldownSec ?? 2, model);
+    const v0 = offset > 0 && offset - 1 < bytes.length ? bytes[offset - 1] : 0;
+    const life = computeTimingLifecycle(byte, timing.cooldownSec ?? 2, model, model?.kind === 'v0v1' ? v0 : null);
     return source === 'timingOnSec' ? life.onSec : life.stretchSec;
   }
   return 0;
@@ -1229,7 +1260,13 @@ export function previewPacketAgainstRules(hexOrBytes, rules, opts = {}) {
     const model = extractRule.timing.timingModelId
       ? timingModels.find((m) => m.id === extractRule.timing.timingModelId) || null
       : null;
-    timing = computeTimingLifecycle(timingByte, extractRule.timing.cooldownSec ?? 2, model);
+    const v0 = offset > 0 && offset - 1 < bytes.length ? bytes[offset - 1] : 0;
+    timing = computeTimingLifecycle(
+      timingByte,
+      extractRule.timing.cooldownSec ?? 2,
+      model,
+      model?.kind === 'v0v1' ? v0 : null,
+    );
   }
   return {
     hex,

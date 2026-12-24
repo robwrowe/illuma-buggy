@@ -1,6 +1,7 @@
 import { BleManager, Device } from 'react-native-ble-plx';
 import base64 from 'base64-js';
 import { disneyPayload } from './e9Parser';
+import { classifyDisneyPayload } from './mbTlv';
 
 // Mirrors StrollerController.ino WAND_CAST_SIG / WAND_CAST_LEN exactly
 const WAND_CAST_SIG = [0xCF, 0x0B, 0x00, 0xC4, 0x20, 0x22];
@@ -25,21 +26,13 @@ export function isDisneyMfr(raw: number[]): boolean {
   if (raw.length >= 2 && raw[0] === 0x83 && raw[1] === 0x01) return true;
   const p = disneyPayload(raw);
   if (isWandCast(p) || isLegacyCf9bCast(p) || isWandIdleBeacon(p)) return true;
-  if (p.length >= 1 && p[0] === 0xC4) return true;  // candidate Fab 50 statue — unconfirmed
-  return p.length >= 1 && (p[0] === 0xCC || p[0] === 0xE1 || p[0] === 0xE2 || p[0] === 0xE9);
+  if (p.length >= 1 && (p[0] === 0xC0 || p[0] === 0xC1 || p[0] === 0xC3 || p[0] === 0xC4 || p[0] === 0xC5)) return true;
+  return p.length >= 1 && (p[0] === 0xCC || (p[0] >= 0xE0 && p[0] <= 0xE6) || p[0] === 0xE9);
 }
 
-/** Mirrors StrollerController.ino classifyScanPacket() exactly */
+/** Mirrors firmware classifyScanPacket() */
 export function classifyScanPacket(raw: number[]): string {
-  const p = disneyPayload(raw);
-  if (isWandCast(p)) return 'WAND-CAST';
-  if (isLegacyCf9bCast(p)) return 'WAND-CF9B';
-  if (isWandIdleBeacon(p)) return 'WAND-IDLE';
-  if (p.length >= 2 && p[0] === 0xCC && p[1] === 0x03) return 'PING';
-  if (p.length >= 5 && (p[0] === 0xE1 || p[0] === 0xE2) && p[2] === 0xE9) return 'MB+';
-  if (p.length >= 2 && p[0] === 0xE9) return 'SHOW';
-  if (p.length >= 1 && p[0] === 0xC4) return 'STATUE?';  // candidate Fab 50 — unconfirmed
-  return 'DISNEY';
+  return classifyDisneyPayload(disneyPayload(raw));
 }
 
 /** react-native-ble-plx exposes manufacturerData as base64; decode to bytes */

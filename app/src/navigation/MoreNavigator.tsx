@@ -13,6 +13,7 @@ import MoreHomeScreen from '../screens/more/MoreHomeScreen';
 import ParkShowsScreen from '../screens/more/ParkShowsScreen';
 import PresetsConfigScreen from '../screens/more/PresetsConfigScreen';
 import LiveLogScreen from '../screens/more/LiveLogScreen';
+import MagicBandsScreen from '../screens/more/MagicBandsScreen';
 import { useTheme } from '../utils/theme';
 
 const Stack = createNativeStackNavigator();
@@ -54,6 +55,7 @@ export default function MoreNavigator({
       <Stack.Screen name="Brightness" component={BrightnessScreen} />
       <Stack.Screen name="ParkShows" component={ParkShowsScreen} options={{ title: 'Park Shows' }} />
       <Stack.Screen name="BleData" component={BleDataScreen} options={{ title: 'BLE Data' }} />
+      <Stack.Screen name="MagicBands" component={MagicBandsScreen} options={{ title: 'MagicBands' }} />
       <Stack.Screen name="LogicBoard" component={LogicBoardScreen} options={{ title: 'Logic Board' }} />
       <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
       <Stack.Screen name="LiveLog" component={LiveLogScreen} options={{ title: 'Live Log' }} />

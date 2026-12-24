@@ -301,7 +301,7 @@ Firmware is split across two boards, each a modular set of `.h` files sharing a 
 NimBLECharacteristic* notifyChar;
 bool bleConnected;
 
-// Override system — priority: BLE_EFFECT > SHOW_MODE > MANUAL > ZONE
+// Override system — priority: SHOW_MODE > BLE_EFFECT > MANUAL > ZONE
 enum OverrideSource { NONE, ZONE, MANUAL, SHOW_MODE, BLE_EFFECT };
 OverrideSource currentOverride;
 unsigned long overrideTimestamp;

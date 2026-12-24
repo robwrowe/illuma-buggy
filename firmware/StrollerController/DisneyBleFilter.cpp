@@ -12,6 +12,29 @@ void disneyPayload(const uint8_t* data, size_t len, const uint8_t*& payload, siz
   }
 }
 
+static const uint8_t* tlvBody(const uint8_t* p, size_t pl, size_t& bodyLen) {
+  bodyLen = pl;
+  if (pl >= 2 && isMbEnvelopeByte(p[0]) && p[1] == 0x00) {
+    bodyLen = pl - 2;
+    return p + 2;
+  }
+  return p;
+}
+
+static bool tlvHasTag(const uint8_t* p, size_t pl, uint8_t tag) {
+  size_t n = 0;
+  const uint8_t* body = tlvBody(p, pl, n);
+  size_t i = 0;
+  while (i + 1 < n) {
+    uint8_t t = body[i];
+    uint8_t len = body[i + 1];
+    if (t == tag) return true;
+    if (i + 2 + len > n) break;
+    i += 2 + len;
+  }
+  return n >= 1 && body[0] == tag;
+}
+
 bool isDisneyMfr(const uint8_t* data, size_t len) {
   const uint8_t* p;
   size_t pl;
@@ -19,17 +42,13 @@ bool isDisneyMfr(const uint8_t* data, size_t len) {
 
   if (isWandCast(p, pl) || isLegacyCf9bCast(p, pl) || isWandIdleBeacon(p, pl)) return true;
   if (pl >= 1 && p[0] == 0xCC) return true;
-  // Enveloped MB+/effect frame: [E0–E3] 00 [opcode_hi] [opcode_lo] …
   if (pl >= 4 && isMbEnvelopeByte(p[0]) && p[1] == 0x00) return true;
 
-  // Bare / remaining Disney payloads — only when manufacturer data carries Disney
-  // company ID 0x0183. Do not use a bare pl>=2 check on arbitrary manufacturer
-  // data (would accept every other vendor's adverts).
   if (len >= 2 && data[0] == 0x83 && data[1] == 0x01 && pl >= 2) return true;
 
-  // Payload-only injects (no CID prefix), e.g. lab / UART: known bare opcode families.
   if (pl >= 2 && (p[0] == 0xE9 || p[0] == 0xCD)) return true;
-  if (pl >= 1 && p[0] == 0xC4) return true;  // candidate Fab 50 statue — see docs/c4-fab50-statue-flag.md
+  if (pl >= 1 && (p[0] == 0xC0 || p[0] == 0xC1 || p[0] == 0xC3 || p[0] == 0xC4 || p[0] == 0xC5)) return true;
+  if (pl >= 1 && (p[0] == 0xE4 || p[0] == 0xE5 || p[0] == 0xE6)) return true;
   return false;
 }
 
@@ -52,10 +71,17 @@ const char* classifyScanPacket(const uint8_t* data, size_t len) {
   if (isWandCast(p, pl)) return "WAND-CAST";
   if (isLegacyCf9bCast(p, pl)) return "WAND-CF9B";
   if (isWandIdleBeacon(p, pl)) return "WAND-IDLE";
-  if (pl >= 2 && p[0] == 0xCC && p[1] == 0x03) return "PING";
-  if (pl >= 4 && isMbEnvelopeByte(p[0]) && p[1] == 0x00) return "MB+";
-  if (pl >= 2 && p[0] == 0xE9) return "SHOW";
-  if (pl >= 1 && p[0] == 0xC4) return "STATUE?";  // candidate Fab 50 — unconfirmed
+  if (tlvHasTag(p, pl, 0xE9) || (pl >= 2 && p[0] == 0xE9)) return "MB+";
+  if (tlvHasTag(p, pl, 0xCC) || (pl >= 1 && p[0] == 0xCC)) return "PING";
+  if (tlvHasTag(p, pl, 0xC0) || (pl >= 1 && p[0] == 0xC0)) return "C0";
+  if (tlvHasTag(p, pl, 0xC4) || (pl >= 1 && p[0] == 0xC4)) return "C4";
+  if (tlvHasTag(p, pl, 0xC3) || (pl >= 1 && p[0] == 0xC3)) return "C3";
+  if (tlvHasTag(p, pl, 0xC5) || (pl >= 1 && p[0] == 0xC5)) return "C5";
+  if (tlvHasTag(p, pl, 0xC1) || (pl >= 1 && p[0] == 0xC1)) return "C1";
+  if (tlvHasTag(p, pl, 0xE4) || (pl >= 1 && p[0] == 0xE4)) return "E4";
+  if (tlvHasTag(p, pl, 0xE5) || (pl >= 1 && p[0] == 0xE5)) return "E5";
+  if (tlvHasTag(p, pl, 0xE6) || (pl >= 1 && p[0] == 0xE6)) return "E6";
+  if (pl >= 2 && isMbEnvelopeByte(p[0]) && p[1] == 0x00) return "MARKER";
   return "DISNEY";
 }
 

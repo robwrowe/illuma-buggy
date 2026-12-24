@@ -47,7 +47,7 @@ void scannerTransportSend(const ParsedDisneyPacket& pkt) {
                   (unsigned long)uartFwdSeq,
                   (unsigned)sizeof(pkt),
                   (unsigned)pkt.kind, (unsigned)pkt.opcode,
-                  pkt.kind == DisneyPacketKind::C4_STATUE_CANDIDATE ? " STATUE?" : "");
+                  pkt.kind == DisneyPacketKind::C4_EXPERIENCE ? " C4" : "");
   }
 }
 

@@ -28,6 +28,7 @@ import {
   assignGroupPacket,
   bandTargetId,
   buildShowProgram,
+  buildWakePacket,
   bytesToSpacedHex,
   clearPartyPacket,
   closeEnoughWled,
@@ -192,6 +193,12 @@ export function WandLabShowBuilderTab({
     return ok;
   };
 
+  const sendWake = async () => {
+    const bytes = buildWakePacket(marker, cc);
+    const ok = await sendPayload(bytes);
+    if (ok) onStatus(`Sent wake ${bytesToSpacedHex(bytes)}`);
+  };
+
   const sendShowBurst = async () => {
     const ip = (simIp || '').trim();
     if (!ip) { onStatus('Set simulator IP first'); return; }
@@ -331,6 +338,9 @@ export function WandLabShowBuilderTab({
               onChange={(e) => setAutoRotate(e.currentTarget.checked)}
               mb="sm"
             />
+            <Button size="xs" variant="light" disabled={sending} onClick={sendWake} mb="sm">
+              Send wake
+            </Button>
             <SimpleGrid cols={{ base: 1, sm: 3 }}>
               <Field label="Hold before fade">
                 <SearchableSelect

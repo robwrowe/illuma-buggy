@@ -47,6 +47,21 @@ uint8_t mbSweepIdx = 0;
 uint8_t swFxLoopIdx = 0;
 unsigned long loopNextMs = 0;
 
+// Periodic bench CC wake so nearby bands stay listening. Default on.
+bool wakeHeartbeat = true;
+uint8_t wakeMarker = 0xE0;
+uint8_t mbMarker = 0xE0;
+bool wakeAdvertActive = false;
+unsigned long wakeAdvertUntilMs = 0;
+unsigned long wakeNextMs = 0;
+static const uint32_t WAKE_HOLD_MS = 500;
+static const uint32_t WAKE_PERIOD_MS = 2000;
+bool showActive = false;
+
+void stopWakeAdvert();
+void serviceWakeHeartbeat();
+uint8_t takeMbMarker();
+
 // Named park/show payloads (Adafruit command_library.py — wands hear E9 commands too)
 struct HexPreset {
   const char* name;
@@ -111,114 +126,134 @@ static uint8_t mbVibByte(uint8_t vibration = 0) {
   return (uint8_t)(0xB0 | (vibration & 0x0F));
 }
 
-static uint8_t mbFiveSlotByte(uint8_t paletteIdx) {
-  return (uint8_t)(0xA0 | (paletteIdx & 0x1F));
+uint8_t takeMbMarker() {
+  uint8_t m = mbMarker;
+  mbMarker = (mbMarker >= 0xE3) ? 0xE0 : (uint8_t)(mbMarker + 1);
+  return m;
 }
 
-static uint8_t mbPatternColorByte(uint8_t paletteIdx, uint8_t patternNibble) {
-  return (uint8_t)((patternNibble << 5) | (paletteIdx & 0x1F));
+static uint8_t paletteColorByte(uint8_t paletteIdx, uint8_t maskBits = 0xE0) {
+  return (uint8_t)((maskBits & 0xE0) | (paletteIdx & 0x1F));
 }
 
-// E905 single palette — mask 0 = all LEDs; bits 0–7 map to band0–band7 on stroller.
-// Classic park packets: mask in byte7[7:5] (3-bit, 0–7). Extended: byte6 = full 8-bit mask.
+static uint8_t clamp7(uint8_t v) {
+  return v > 0x7F ? 0x7F : v;
+}
+
+// Solid palette: marker + E9 len=4/5, v0=00, v1=timing, 0E + color, optional vibe.
 static size_t buildMbSingle(uint8_t* out, uint8_t paletteIdx, uint8_t mask = 0,
                             uint8_t timing = 0x09, uint8_t vibration = 0) {
-  out[0] = 0xE1;
+  uint8_t maskBits = 0xE0;
+  if (mask == 1) maskBits = 0x20;
+  else if (mask == 2) maskBits = 0x40;
+  else if (mask == 3) maskBits = 0x60;
+  else if (mask == 4) maskBits = 0x80;
+  out[0] = takeMbMarker();
   out[1] = 0x00;
   out[2] = 0xE9;
-  out[3] = 0x05;
+  out[3] = vibration ? 0x05 : 0x04;
   out[4] = 0x00;
   out[5] = timing;
-  if (mask > 7 || (mask & 0xF8)) {
-    out[6] = mask;
-    out[7] = paletteIdx & 0x1F;
-  } else {
-    out[6] = 0x0E;
-    out[7] = (uint8_t)(((mask & 0x07) << 5) | (paletteIdx & 0x1F));
+  out[6] = 0x0E;
+  out[7] = paletteColorByte(paletteIdx, maskBits);
+  if (vibration) {
+    out[8] = mbVibByte(vibration);
+    return 9;
   }
-  out[8] = mbVibByte(vibration);
-  return 9;
+  return 8;
 }
 
-// E906 dual palette (inner ring + outer ring)
+// Dual center+ring: 0F count=2, center palette, one ring color.
 static size_t buildMbDual(uint8_t* out, uint8_t innerIdx, uint8_t outerIdx,
-                          uint8_t timing = 0x22, uint8_t vibration = 0) {
-  out[0] = 0xE2;
+                          uint8_t timing = 0x09, uint8_t vibration = 0) {
+  out[0] = takeMbMarker();
   out[1] = 0x00;
   out[2] = 0xE9;
-  out[3] = 0x06;
+  out[3] = vibration ? 0x06 : 0x05;
   out[4] = 0x00;
   out[5] = timing;
   out[6] = 0x0F;
   out[7] = (uint8_t)(0x40 | (innerIdx & 0x1F));
-  out[8] = (uint8_t)(0x40 | (outerIdx & 0x1F));
-  out[9] = mbVibByte(vibration);
-  return 10;
+  out[8] = paletteColorByte(outerIdx);
+  if (vibration) {
+    out[9] = mbVibByte(vibration);
+    return 10;
+  }
+  return 9;
 }
 
-// E908 raw 6-bit RGB (each channel 0–63)
+// Exact RGB: D2 55 + 7-bit channels 00–7F.
 static size_t buildMbRgb(uint8_t* out, uint8_t red, uint8_t green, uint8_t blue,
-                         uint8_t timing = 0x0E, uint8_t vibration = 0) {
-  out[0] = 0xE1;
+                         uint8_t timing = 0x09, uint8_t vibration = 0) {
+  out[0] = takeMbMarker();
   out[1] = 0x00;
   out[2] = 0xE9;
-  out[3] = 0x08;
+  out[3] = vibration ? 0x08 : 0x07;
   out[4] = 0x00;
   out[5] = timing;
   out[6] = 0xD2;
   out[7] = 0x55;
-  out[8] = (uint8_t)((red & 0x3F) << 1);
-  out[9] = (uint8_t)((green & 0x3F) << 1);
-  out[10] = (uint8_t)((blue & 0x3F) << 1);
-  out[11] = mbVibByte(vibration);
-  return 12;
+  out[8] = clamp7(red);
+  out[9] = clamp7(green);
+  out[10] = clamp7(blue);
+  if (vibration) {
+    out[11] = mbVibByte(vibration);
+    return 12;
+  }
+  return 11;
 }
 
-// E909 five palette slots — Adafruit wire order bytes 7..11: TL, BL, BR, TR, center.
+// Five palette: first color byte is count=5 + center, then TR, BR, BL, TL.
 static size_t buildMbFiveWire(uint8_t* out, uint8_t bandTopLeft, uint8_t bandBottomLeft,
                               uint8_t bandBottomRight, uint8_t bandTopRight, uint8_t bandCenter,
-                              uint8_t timing = 0x0E, uint8_t vibration = 0) {
-  out[0] = 0xE1;
+                              uint8_t timing = 0x09, uint8_t vibration = 0) {
+  out[0] = takeMbMarker();
   out[1] = 0x00;
   out[2] = 0xE9;
-  out[3] = 0x09;
+  out[3] = vibration ? 0x09 : 0x08;
   out[4] = 0x00;
   out[5] = timing;
   out[6] = 0x0F;
-  out[7] = mbFiveSlotByte(bandTopLeft);
-  out[8] = mbFiveSlotByte(bandBottomLeft);
-  out[9] = mbFiveSlotByte(bandBottomRight);
-  out[10] = mbFiveSlotByte(bandTopRight);
-  out[11] = mbFiveSlotByte(bandCenter);
-  out[12] = mbVibByte(vibration);
-  return 13;
+  out[7] = (uint8_t)(0xA0 | (bandCenter & 0x1F));
+  out[8] = paletteColorByte(bandTopRight);
+  out[9] = paletteColorByte(bandBottomRight);
+  out[10] = paletteColorByte(bandBottomLeft);
+  out[11] = paletteColorByte(bandTopLeft);
+  if (vibration) {
+    out[12] = mbVibByte(vibration);
+    return 13;
+  }
+  return 12;
 }
 
-// User/stroller corner order: TL, BL, BR, TR, center (matches Adafruit build_five_color).
+// User/stroller corner order: TL, BL, BR, TR, center.
 static size_t buildMbFive(uint8_t* out, uint8_t topLeft, uint8_t bottomLeft,
                           uint8_t bottomRight, uint8_t topRight, uint8_t center,
-                          uint8_t timing = 0x0E, uint8_t vibration = 0) {
+                          uint8_t timing = 0x09, uint8_t vibration = 0) {
   return buildMbFiveWire(out, topLeft, bottomLeft, bottomRight, topRight, center,
                          timing, vibration);
 }
 
 static size_t buildMbFiveUniform(uint8_t* out, uint8_t paletteIdx, uint8_t patternNibble) {
-  paletteIdx &= 0x1F;
-  out[0] = 0xE1;
-  out[1] = 0x00;
-  out[2] = 0xE9;
-  out[3] = 0x09;
-  out[4] = 0x00;
-  out[5] = 0x0E;
-  out[6] = 0x0F;
-  for (int i = 7; i <= 11; i++) {
-    out[i] = mbPatternColorByte(paletteIdx, patternNibble);
-  }
-  out[12] = mbVibByte(0);
-  return 13;
+  (void)patternNibble;
+  return buildMbFive(out, paletteIdx, paletteIdx, paletteIdx, paletteIdx, paletteIdx);
 }
 
-// CC03000000 — park "ping" (bands may respond / wake)
+// Bench wake: marker + CC 05 01 01 00 A6 00
+static size_t buildBenchWake(uint8_t* out, uint8_t marker) {
+  out[0] = marker;
+  out[1] = 0x00;
+  out[2] = 0xCC;
+  out[3] = 0x05;
+  out[4] = 0x01;
+  out[5] = 0x01;
+  out[6] = 0x00;
+  out[7] = 0xA6;
+  out[8] = 0x00;
+  return 9;
+}
+
+// Park ping CC 03 00 00 00 (no marker)
 static size_t buildPing(uint8_t* out) {
   out[0] = 0xCC;
   out[1] = 0x03;
@@ -271,6 +306,13 @@ void startMfrAdvert(const uint8_t* mfr, size_t mfrLen) {
   adv->start();
 }
 
+void stopWakeAdvert() {
+  if (!wakeAdvertActive) return;
+  if (adv) adv->stop();
+  wakeAdvertActive = false;
+  wakeMarker = (wakeMarker >= 0xE3) ? 0xE0 : (uint8_t)(wakeMarker + 1);
+}
+
 // Hold one continuous advert (Adafruit CLUE pattern) — stop/start every 200ms caused bands to miss packets
 void broadcastMfr(const uint8_t* payload, size_t plen, uint32_t durationMs) {
   if (plen > 27) {
@@ -278,6 +320,7 @@ void broadcastMfr(const uint8_t* payload, size_t plen, uint32_t durationMs) {
     return;
   }
   if (!ensureBleReady()) return;
+  stopWakeAdvert();
 
   uint8_t mfr[29];
   mfr[0] = 0x83;
@@ -311,6 +354,7 @@ void broadcastRawMfr(const uint8_t* mfr, size_t mfrLen, uint32_t durationMs) {
     return;
   }
   if (!ensureBleReady()) return;
+  stopWakeAdvert();
 
   Serial.printf("[TX] Broadcasting raw %ums (%u bytes): ", durationMs, (unsigned)mfrLen);
   mfrHex(mfr, mfrLen);
@@ -333,11 +377,13 @@ void broadcastPayload(const uint8_t* payload, size_t plen, uint32_t durationMs =
   broadcastMfr(payload, plen, durationMs);
 }
 
-// CC03 wake ping primes band receivers (Adafruit uses this before some show fx)
+// Heartbeat already keeps bands awake. When it is off, send a short bench wake first.
 void broadcastMbPayload(const uint8_t* payload, size_t plen, uint32_t durationMs = 4000) {
-  uint8_t ping[8];
-  size_t pn = buildPing(ping);
-  broadcastMfr(ping, pn, 600);
+  if (!wakeHeartbeat) {
+    uint8_t wake[12];
+    size_t wn = buildBenchWake(wake, takeMbMarker());
+    broadcastMfr(wake, wn, 600);
+  }
   broadcastMfr(payload, plen, durationMs);
 }
 
@@ -391,8 +437,45 @@ void broadcastMbRainbowFive() {
 void broadcastPing() {
   uint8_t payload[8];
   size_t n = buildPing(payload);
-  Serial.println("[TX] CC03 ping — bands may blink/respond");
+  Serial.println("[TX] CC03 park ping — bands may blink/respond");
   broadcastPayload(payload, n, 5000);
+}
+
+void broadcastWake() {
+  uint8_t payload[12];
+  size_t n = buildBenchWake(payload, takeMbMarker());
+  Serial.println("[TX] Bench CC05 wake");
+  broadcastPayload(payload, n, 2000);
+}
+
+void serviceWakeHeartbeat() {
+  if (!wakeHeartbeat) {
+    stopWakeAdvert();
+    return;
+  }
+  if (loopMode != LOOP_NONE || showActive) {
+    stopWakeAdvert();
+    return;
+  }
+  unsigned long now = millis();
+  if (wakeAdvertActive) {
+    if ((long)(now - wakeAdvertUntilMs) >= 0) {
+      stopWakeAdvert();
+      wakeNextMs = now + WAKE_PERIOD_MS;
+    }
+    return;
+  }
+  if ((long)(now - wakeNextMs) < 0) return;
+  if (!ensureBleReady()) return;
+  uint8_t payload[12];
+  size_t n = buildBenchWake(payload, wakeMarker);
+  uint8_t mfr[14];
+  mfr[0] = 0x83;
+  mfr[1] = 0x01;
+  memcpy(mfr + 2, payload, n);
+  startMfrAdvert(mfr, n + 2);
+  wakeAdvertActive = true;
+  wakeAdvertUntilMs = now + WAKE_HOLD_MS;
 }
 
 void broadcastIdle() {
@@ -457,7 +540,6 @@ struct ShowStep {
 std::vector<ShowStep> showSteps;
 size_t showIndex = 0;
 unsigned long showNextMs = 0;
-bool showActive = false;
 
 void stopShow() {
   showActive = false;
@@ -641,7 +723,9 @@ void printHelp() {
   Serial.println("  mb rgb <r> <g> <b>       E908 6-bit RGB (0-63 each)");
   Serial.println("  mb five <tl bl br tr c>  E909 corners (TL BL BR TR center)");
   Serial.println("  mb rainbow               E909 preset rainbow corners");
-  Serial.println("  ping                     CC03000000 wake ping");
+  Serial.println("  ping                     CC03000000 park ping");
+  Serial.println("  wake                     bench CC05 wake once");
+  Serial.println("  wake on|off              heartbeat wake (default on)");
   Serial.println("  raw <hex>                broadcast exact bytes as-is (company ID included) — for replaying captures");
   Serial.println("  mbsweep                  cycle palettes 0-31 every 3s (both bands)");
   Serial.println("  mbloop <0-31|name>       repeat single MB color every 3s");
@@ -749,6 +833,23 @@ void handleLine(String line) {
   if (lower == "ping") {
     stopLoops();
     broadcastPing();
+    return;
+  }
+  if (lower == "wake") {
+    stopLoops();
+    broadcastWake();
+    return;
+  }
+  if (lower == "wake on") {
+    wakeHeartbeat = true;
+    wakeNextMs = 0;
+    Serial.println("[WandSim] Heartbeat wake on");
+    return;
+  }
+  if (lower == "wake off") {
+    wakeHeartbeat = false;
+    stopWakeAdvert();
+    Serial.println("[WandSim] Heartbeat wake off");
     return;
   }
   if (lower == "mb rainbow") {
@@ -918,7 +1019,8 @@ void handleSimStatus() {
     String("{\"ok\":true,\"device\":\"WandSim\",\"wifi\":") + (simWifiConnected ? "true" : "false") +
     ",\"ip\":\"" + ip + "\",\"showActive\":" + (showActive ? "true" : "false") +
     ",\"showStep\":" + String((unsigned)showIndex) +
-    ",\"showTotal\":" + String((unsigned)showSteps.size()) + "}");
+    ",\"showTotal\":" + String((unsigned)showSteps.size()) +
+    ",\"wakeHeartbeat\":" + (wakeHeartbeat ? "true" : "false") + "}");
 }
 
 void handleSimSend() {
@@ -1162,5 +1264,6 @@ void loop() {
   serviceSimWifi();
   serviceLoops();
   serviceShow();
+  serviceWakeHeartbeat();
   delay(10);
 }

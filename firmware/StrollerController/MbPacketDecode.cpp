@@ -17,7 +17,7 @@ bool e90cIsPaletteSubMode(const uint8_t* payload, size_t plen) {
   if (plen < 12) return false;
   if (payload[6] != 0x0F) return false;
   for (int i = 7; i <= 11; i++) {
-    if (((payload[i] >> 5) & 0x07) != 0x05) return false;  // mask 101
+    if (((payload[i] >> 5) & 0x07) != 0x05) return false;
   }
   return true;
 }
@@ -34,8 +34,12 @@ uint8_t scale6To8(uint8_t v) {
   return (uint8_t)((v << 2) | (v >> 4));
 }
 
-// Always retain raw for dedup / defer-to-app / SW matching. hasRawFallback marks
-// undecodable classification (apply should not invent palettes / anim fallbacks).
+static uint8_t scale7To8(uint8_t v) {
+  if (v == 0xF6) return 0;
+  uint16_t n = (uint16_t)(v & 0x7F) * 2;
+  return n > 255 ? 255 : (uint8_t)n;
+}
+
 static void copyRaw(ParsedDisneyPacket& pkt, const uint8_t* payload, size_t plen) {
   if (!payload || plen == 0) return;
   size_t n = plen < PARSED_PACKET_RAW_MAX ? plen : PARSED_PACKET_RAW_MAX;
@@ -55,99 +59,101 @@ static ParsedDisneyPacket makeBase(unsigned long capturedAtMs) {
   return pkt;
 }
 
-static void decodeE1E2(ParsedDisneyPacket& pkt, const uint8_t* payload, size_t plen) {
-  uint16_t func = ((uint16_t)payload[2] << 8) | payload[3];
-  pkt.opcode = func;
+struct TlvView {
+  const uint8_t* body;
+  size_t bodyLen;
+  uint8_t marker;
+  bool hasMarker;
+};
+
+static TlvView tlvView(const uint8_t* payload, size_t plen) {
+  TlvView v = { payload, plen, 0, false };
+  if (plen >= 2 && isMbEnvelopeByte(payload[0]) && payload[1] == 0x00) {
+    v.body = payload + 2;
+    v.bodyLen = plen - 2;
+    v.marker = payload[0];
+    v.hasMarker = true;
+  }
+  return v;
+}
+
+static bool findTag(const TlvView& v, uint8_t tag, const uint8_t*& recBody, uint8_t& recLen) {
+  size_t i = 0;
+  while (i + 1 < v.bodyLen) {
+    uint8_t t = v.body[i];
+    uint8_t len = v.body[i + 1];
+    if (i + 2 + len > v.bodyLen) return false;
+    if (t == tag) {
+      recBody = v.body + i + 2;
+      recLen = len;
+      return true;
+    }
+    i += 2 + len;
+  }
+  return false;
+}
+
+static void decodeE9Program(ParsedDisneyPacket& pkt, const uint8_t* rec, uint8_t recLen,
+                            const uint8_t* payload, size_t plen) {
+  pkt.opcode = (uint16_t)((0xE9 << 8) | recLen);
   copyRaw(pkt, payload, plen);
+  if (recLen < 2) {
+    pkt.hasRawFallback = 1;
+    pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
+    return;
+  }
+  const uint8_t* prog = rec + 2;
+  uint8_t progLen = (uint8_t)(recLen - 2);
+  if (progLen == 0) {
+    pkt.hasRawFallback = 1;
+    pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
+    return;
+  }
 
-  switch (func) {
-    case 0xE905:
-      if (plen < 9) {
-        pkt.hasRawFallback = 1;
-        pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
-        return;
-      }
-      pkt.kind = DisneyPacketKind::E905_SINGLE;
-      pkt.maskByte = decodeE905MaskByte(payload);
-      pkt.palettes[0] = decodeE905Palette(payload);
-      pkt.paletteCount = 1;
-      return;
-
-    case 0xE906:
-      if (plen < 10) {
-        pkt.hasRawFallback = 1;
-        pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
-        return;
-      }
+  uint8_t op = prog[0];
+  if (op == 0x0E && progLen >= 2) {
+    pkt.kind = DisneyPacketKind::E905_SINGLE;
+    pkt.maskByte = (prog[1] >> 5) & 0x07;
+    pkt.palettes[0] = prog[1] & 0x1F;
+    pkt.paletteCount = 1;
+    return;
+  }
+  if (op == 0x0F && progLen >= 3) {
+    uint8_t countBits = (prog[1] >> 5) & 0x07;
+    if (countBits == 2 && progLen >= 3) {
       pkt.kind = DisneyPacketKind::E906_DUAL;
-      pkt.palettes[0] = payload[7];
-      pkt.palettes[1] = payload[8];
+      pkt.palettes[0] = prog[1] & 0x1F;
+      pkt.palettes[1] = prog[2] & 0x1F;
       pkt.paletteCount = 2;
       return;
-
-    case 0xE908:
-      if (plen < 12) {
-        pkt.hasRawFallback = 1;
-        pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
-        return;
-      }
-      pkt.kind = DisneyPacketKind::E908_RGB;
-      pkt.palettes[0] = scale6To8((payload[8] >> 1) & 0x3F);
-      pkt.palettes[1] = scale6To8((payload[9] >> 1) & 0x3F);
-      pkt.palettes[2] = scale6To8((payload[10] >> 1) & 0x3F);
-      pkt.paletteCount = 3;
-      return;
-
-    case 0xE909:
-      if (plen < 13) {
-        pkt.hasRawFallback = 1;
-        pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
-        return;
-      }
+    }
+    if (countBits == 5 && progLen >= 6) {
       pkt.kind = DisneyPacketKind::E909_FIVE_PALETTE;
-      pkt.palettes[0] = payload[7] & 0x1F;
-      pkt.palettes[1] = payload[8] & 0x1F;
-      pkt.palettes[2] = payload[9] & 0x1F;
-      pkt.palettes[3] = payload[10] & 0x1F;
-      pkt.palettes[4] = payload[11] & 0x1F;
+      // Wire order: count+center, TR, BR, BL, TL. Store C, TR, BR, BL, TL.
+      pkt.palettes[0] = prog[1] & 0x1F;
+      pkt.palettes[1] = prog[2] & 0x1F;
+      pkt.palettes[2] = prog[3] & 0x1F;
+      pkt.palettes[3] = prog[4] & 0x1F;
+      pkt.palettes[4] = prog[5] & 0x1F;
       pkt.paletteCount = 5;
-      if (e909UsesPatternSlots(payload)) {
-        // High bit marks pattern-slot mode; low nibble = pattern index.
-        pkt.maskByte = (uint8_t)(0x80 | ((payload[7] >> 5) & 0x07));
-      }
       return;
-
-    case 0xE90C:
-      if (e90cIsPaletteSubMode(payload, plen)) {
-        pkt.kind = DisneyPacketKind::E90C_PALETTE;
-        pkt.palettes[0] = payload[7] & 0x1F;
-        pkt.palettes[1] = payload[8] & 0x1F;
-        pkt.palettes[2] = payload[9] & 0x1F;
-        pkt.palettes[3] = payload[10] & 0x1F;
-        pkt.palettes[4] = payload[11] & 0x1F;
-        pkt.paletteCount = 5;
-        return;
-      }
-      // Sub-mode B — recognized but not palette-decoded.
-      pkt.hasRawFallback = 1;
-      pkt.kind = DisneyPacketKind::E90C_ANIMATION;
-      return;
-
-    case 0xE90E:
-      if (plen < 5) {
-        pkt.hasRawFallback = 1;
-        pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
-        return;
-      }
-      pkt.kind = DisneyPacketKind::E90E_FLASH;
-      return;
-
-    default:
-      // E90F/E910/E911/E912/E913 and other E9-family — tier-2 / undecodable.
-      pkt.hasRawFallback = 1;
-      pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
-      return;
+    }
   }
+  if (op == 0xD2 && progLen >= 5 && prog[1] == 0x55) {
+    pkt.kind = DisneyPacketKind::E908_RGB;
+    pkt.palettes[0] = scale7To8(prog[2]);
+    pkt.palettes[1] = scale7To8(prog[3]);
+    pkt.palettes[2] = scale7To8(prog[4]);
+    pkt.paletteCount = 3;
+    return;
+  }
+  if (op == 0x48 && progLen >= 2) {
+    pkt.kind = DisneyPacketKind::E90E_FLASH;
+    return;
+  }
+
+  pkt.hasRawFallback = 1;
+  pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
 }
 
 ParsedDisneyPacket decodeDisneyPayload(const uint8_t* payload, size_t plen, unsigned long capturedAtMs) {
@@ -172,47 +178,83 @@ ParsedDisneyPacket decodeDisneyPayload(const uint8_t* payload, size_t plen, unsi
 
   if (isWandIdleBeacon(payload, plen)) {
     copyRaw(pkt, payload, plen);
-    return pkt;  // UNKNOWN — not an effect
-  }
-  if (plen >= 2 && payload[0] == 0xCC && payload[1] == 0x03) {
-    copyRaw(pkt, payload, plen);
-    return pkt;  // wake ping
-  }
-
-  // Enveloped MB+/effect: [E0–E3] 00 [opcode_hi] [opcode_lo] …
-  // Route all enveloped opcodes through decodeE1E2 (default keeps raw + sets opcode).
-  if (plen >= 4 && isMbEnvelopeByte(payload[0]) && payload[1] == 0x00) {
-    decodeE1E2(pkt, payload, plen);
     return pkt;
   }
 
-  if (plen >= 2 && payload[0] == 0xE9) {
-    // Bare show E9 — recognized family, not fully decoded here.
-    pkt.opcode = ((uint16_t)payload[0] << 8) | payload[1];
+  TlvView view = tlvView(payload, plen);
+  const uint8_t* rec = nullptr;
+  uint8_t recLen = 0;
+
+  if (findTag(view, 0xE9, rec, recLen) || (plen >= 2 && payload[0] == 0xE9)) {
+    if (!rec && plen >= 2 && payload[0] == 0xE9) {
+      rec = payload + 2;
+      recLen = payload[1];
+      if ((size_t)recLen + 2 > plen) recLen = (uint8_t)(plen - 2);
+    }
+    decodeE9Program(pkt, rec, recLen, payload, plen);
+    return pkt;
+  }
+
+  if (findTag(view, 0xCC, rec, recLen) || (view.bodyLen >= 1 && view.body[0] == 0xCC) ||
+      (plen >= 1 && payload[0] == 0xCC)) {
+    pkt.kind = DisneyPacketKind::CC_WAKE;
+    copyRaw(pkt, payload, plen);
+    return pkt;
+  }
+
+  if (findTag(view, 0xC0, rec, recLen) || (plen >= 1 && payload[0] == 0xC0)) {
+    pkt.kind = DisneyPacketKind::C0_BAND_REPLY;
+    pkt.opcode = 0xC000 | (recLen);
     markUndecodable(pkt, payload, plen);
-    pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
+    return pkt;
+  }
+
+  if (findTag(view, 0xC4, rec, recLen) || (plen >= 1 && payload[0] == 0xC4)) {
+    pkt.kind = DisneyPacketKind::C4_EXPERIENCE;
+    pkt.opcode = (plen >= 2) ? (((uint16_t)payload[0] << 8) | payload[1])
+                              : ((uint16_t)0xC4 << 8);
+    markUndecodable(pkt, payload, plen);
+    return pkt;
+  }
+
+  if (findTag(view, 0xC3, rec, recLen) || (plen >= 1 && payload[0] == 0xC3)) {
+    pkt.kind = DisneyPacketKind::C3_EXPERIENCE;
+    markUndecodable(pkt, payload, plen);
+    return pkt;
+  }
+  if (findTag(view, 0xC5, rec, recLen) || (plen >= 1 && payload[0] == 0xC5)) {
+    pkt.kind = DisneyPacketKind::C5_EXPERIENCE;
+    markUndecodable(pkt, payload, plen);
+    return pkt;
+  }
+  if (findTag(view, 0xC1, rec, recLen) || (plen >= 1 && payload[0] == 0xC1)) {
+    pkt.kind = DisneyPacketKind::C1_FILTER;
+    markUndecodable(pkt, payload, plen);
+    return pkt;
+  }
+  if (findTag(view, 0xE4, rec, recLen) || (plen >= 1 && payload[0] == 0xE4)) {
+    pkt.kind = DisneyPacketKind::E4_FILTER;
+    markUndecodable(pkt, payload, plen);
+    return pkt;
+  }
+  if (findTag(view, 0xE5, rec, recLen) || (plen >= 1 && payload[0] == 0xE5)) {
+    pkt.kind = DisneyPacketKind::E5_FILTER;
+    markUndecodable(pkt, payload, plen);
+    return pkt;
+  }
+  if (findTag(view, 0xE6, rec, recLen) || (plen >= 1 && payload[0] == 0xE6)) {
+    pkt.kind = DisneyPacketKind::E6_PARTY;
+    markUndecodable(pkt, payload, plen);
     return pkt;
   }
 
   if (plen >= 2 && payload[0] == 0xCD) {
-    // Bare CD-family (e.g. CD07) — raw fallback for rule matching.
     pkt.opcode = ((uint16_t)payload[0] << 8) | payload[1];
     markUndecodable(pkt, payload, plen);
     pkt.kind = DisneyPacketKind::E9_UNCLASSIFIED;
     return pkt;
   }
 
-  if (plen >= 1 && payload[0] == 0xC4) {
-    // Candidate Fab 50 statue beacon — unconfirmed structure, flag-only.
-    // opcode stores first two bytes (or just 0xC4 00 if plen==1) for CSV/log visibility.
-    pkt.opcode = (plen >= 2) ? (((uint16_t)payload[0] << 8) | payload[1])
-                              : ((uint16_t)payload[0] << 8);
-    markUndecodable(pkt, payload, plen);
-    pkt.kind = DisneyPacketKind::C4_STATUE_CANDIDATE;
-    return pkt;
-  }
-
-  // Unclassified Disney payload (e.g. proximity/parade beacons) — keep raw for rule engine.
   copyRaw(pkt, payload, plen);
   return pkt;
 }

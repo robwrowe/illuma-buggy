@@ -262,6 +262,12 @@ export function ccRecord(mode: CcMode): number[] {
   return [];
 }
 
+/** Marker + CC wake. `off` falls back to the bench CC so a dedicated wake send still goes out. */
+export function buildWakePacket(marker: number, mode: CcMode = 'bench') {
+  const cc = ccRecord(mode === 'off' ? 'bench' : mode);
+  return [marker & 0xff, 0x00, ...cc];
+}
+
 export function buildE9(v0: number, v1: number, program: number[]) {
   const body = [v0 & 0xff, v1 & 0xff, ...program.map((b) => b & 0xff)];
   return [0xe9, body.length & 0x1f, ...body];

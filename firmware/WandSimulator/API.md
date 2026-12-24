@@ -65,12 +65,15 @@ except where noted. All endpoints send CORS headers and answer `OPTIONS`.
   "ip": "192.168.1.42",
   "showActive": false,
   "showStep": 0,
-  "showTotal": 0
+  "showTotal": 0,
+  "wakeHeartbeat": true
 }
 ```
 
 `showActive`/`showStep`/`showTotal` reflect an in-progress `/show` playback
 (see below) — poll this while a show is running to drive a progress bar.
+`wakeHeartbeat` is the periodic bench CC wake (default `true`). Heartbeat
+pauses while a `/send`, `/show`, or loop is on the radio.
 
 ### `POST /send`
 
@@ -172,13 +175,15 @@ full command surface as of this version:
 | `sw fx <name>` | park animation preset (`rainbow`, `flash`, `sparkle`, `pulse`, `circle`, `fade`, `fade2`, `blink`, `palette5`) |
 | `sw combo <color> <fx>` | CF0B cast then animation |
 | `swfxloop` | cycle all `sw fx` presets every 4s |
-| `mb <0-31\|name>` | E905 single color, all LEDs |
-| `mb <pal> mask <0-255>` | E905 LED bitmask (bit N = band N, 0 = all) |
-| `mb dual <in> <out>` | E906 inner + outer ring colors |
-| `mb rgb <r> <g> <b>` | E908 raw 6-bit RGB (0–63 each) |
-| `mb five <tl> <bl> <br> <tr> <c>` | E909 corners (TopLeft, BottomLeft, BottomRight, TopRight, Center) |
+| `mb <0-31\|name>` | solid palette `0E`, all LEDs |
+| `mb <pal> mask <0-4>` | solid palette with LED select (`0` all, `1` TR, `2` BR, `3` BL, `4` TL) |
+| `mb dual <in> <out>` | dual center + ring `0F` |
+| `mb rgb <r> <g> <b>` | `D2 55` 7-bit RGB (0–127 each) |
+| `mb five <tl> <bl> <br> <tr> <c>` | five-palette `0F` (TopLeft, BottomLeft, BottomRight, TopRight, Center) |
 | `mb rainbow` | E909 preset rainbow corners |
-| `ping` | CC03000000 wake ping |
+| `ping` | CC03000000 park ping |
+| `wake` | bench `CC 05 01 01 00 A6 00` wake once, with a rotating `E0`–`E3` marker |
+| `wake on` / `wake off` | enable or disable the idle heartbeat wake (default on) |
 | `raw <hex>` | broadcast exact bytes as-is, company ID included — same rules as `/show` |
 | `mbsweep` | cycle palettes 0–31 every 3s |
 | `mbloop <0-31\|name>` | repeat one MB color every 3s |

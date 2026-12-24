@@ -18,8 +18,8 @@ int overridePriority(OverrideSource src) {
     case NONE:       return 0;
     case ZONE:       return 1;
     case MANUAL:     return 2;
-    case SHOW_MODE:  return 3;
-    case BLE_EFFECT: return 4;
+    case BLE_EFFECT: return 3;
+    case SHOW_MODE:  return 4;
     default:         return 0;
   }
 }
@@ -31,9 +31,6 @@ bool canTakeOverride(OverrideSource incoming) {
 }
 
 void setOverride(OverrideSource src) {
-  if (currentOverride == SHOW_MODE && src == BLE_EFFECT) {
-    overrideBeforeInterrupt = SHOW_MODE;
-  }
   currentOverride = src;
   overrideTimestamp = millis();
   if (src == BLE_EFFECT && pendingMbEffectPayload && pendingMbEffectPayloadLen > 0) {
@@ -335,18 +332,6 @@ void clearOverride() {
   pendingRestoreBlendingStyle = -1;
   pendingRestoreAfterOverride = NONE;
 
-  if (overrideBeforeInterrupt == SHOW_MODE && prev == BLE_EFFECT) {
-    overrideBeforeInterrupt = NONE;
-    currentOverride = SHOW_MODE;
-    overrideTimestamp = millis();
-    if (lastShowCueWled.length() > 0) {
-      Serial.println("[Override] Restoring show cue after BLE effect");
-      sendToWLEDForBleSolid(lastShowCueWled);
-      return;
-    }
-    applyShowPhaseLook(showModeType, showModePhase, fadeMs);
-    return;
-  }
   lastShowCueWled = "";
 
   OverrideSource restoreOverride = savedRestoreOverride;

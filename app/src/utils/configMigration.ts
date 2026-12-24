@@ -110,6 +110,11 @@ function migrateWandLabDefaults<T extends Record<string, unknown>>(data: T): T {
   return { ...data, wandLab: { simIp: '', log: [] } satisfies WandLabConfig };
 }
 
+function migrateMagicBands<T extends Record<string, unknown>>(data: T): T {
+  if (Array.isArray(data.magicBands)) return data;
+  return { ...data, magicBands: [] };
+}
+
 /** Run version migrations (call normalizeMbMapping / loadAppData after this in each host). */
 export function migrateConfig(raw: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!raw) return { version: CURRENT_CONFIG_VERSION };
@@ -120,6 +125,7 @@ export function migrateConfig(raw: Record<string, unknown> | null | undefined): 
     data = migrateParksGrouping(data);
     data = migrateShowModeDefaults(data);
     data = migrateWandLabDefaults(data);
+    data = migrateMagicBands(data);
     data.version = CURRENT_CONFIG_VERSION;
   }
   if (Array.isArray(data.customSegmentLayouts)) {

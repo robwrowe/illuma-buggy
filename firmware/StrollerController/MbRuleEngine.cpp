@@ -559,7 +559,37 @@ static JsonObject findTimingModelById(const char* modelId) {
   return empty;
 }
 
-static TimingDecode decodeTimingByte(uint8_t b, JsonObject model) {
+static TimingDecode decodeShowTimingBytes(uint8_t v0, uint8_t v1) {
+  static const float HOLD_SECS[4] = { 0.0f, 0.5f, 1.0f, 2.0f };
+  static const float FADE_SECS[4] = { 0.0f, 0.5f, 1.0f, 2.0f };
+  static const int FRAME_MS[4] = { 50, 100, 250, 500 };
+  float holdSec = HOLD_SECS[(v0 >> 6) & 0x03];
+  float delaySec = ((v0 & 0x3F) * 20) / 1000.0f;
+  float fadeSec;
+  float onSec;
+  if (v1 == 0) {
+    fadeSec = 0.0f;
+    onSec = delaySec + 3.0f + holdSec;
+  } else {
+    int frameMs = FRAME_MS[(v1 >> 6) & 0x03];
+    fadeSec = FADE_SECS[(v1 >> 4) & 0x03];
+    uint8_t playsNibble = v1 & 0x0F;
+    uint8_t plays = playsNibble == 0 ? 1 : playsNibble;
+    onSec = delaySec + (30.0f * (float)frameMs * (float)plays) / 1000.0f + holdSec;
+  }
+  TimingDecode out;
+  out.onTimeMs = (unsigned long)(onSec * 1000.0f + 0.5f);
+  out.stretchMs = (unsigned long)(fadeSec * 1000.0f + 0.5f);
+  out.extended = false;
+  out.scaler = false;
+  return out;
+}
+
+static TimingDecode decodeTimingByte(uint8_t b, JsonObject model, uint8_t v0 = 0) {
+  const char* kind = model.isNull() ? "v0v1" : (model["kind"] | "v0v1");
+  if (strcmp(kind, "legacy") != 0) {
+    return decodeShowTimingBytes(v0, b);
+  }
   uint8_t t = b & 0x0F;
   bool scaler = (b >> 6) & 1;
   bool extended = (b >> 7) & 1;
@@ -653,7 +683,9 @@ static float resolveFlashRateHz(const JsonObject& rule, const uint8_t* payload, 
     uint8_t tOff = (uint8_t)tOffResolved;
     tByte = (payload && tOff < plen) ? payload[tOff] : 0;
   }
-  TimingDecode td = decodeTimingByte(tByte, tm);
+  uint8_t v0 = 0;
+  if (tOffResolved > 0 && payload && (size_t)(tOffResolved - 1) < plen) v0 = payload[tOffResolved - 1];
+  TimingDecode td = decodeTimingByte(tByte, tm, v0);
   JsonObject strobe = tm.isNull() ? JsonObject() : tm["strobeEffect"].as<JsonObject>();
   float hz = strobe.isNull() ? 2.0f : (float)(strobe["flashRateNormalHz"] | 2.0);
   if (td.extended) hz = strobe.isNull() ? 0.35f : (float)(strobe["flashRateExtendedHz"] | 0.35);
@@ -680,7 +712,9 @@ static float resolveTimingDerivedValue(const JsonObject& rule, const uint8_t* pa
     uint8_t tOff = (uint8_t)tOffResolved;
     tByte = (payload && tOff < plen) ? payload[tOff] : 0;
   }
-  TimingDecode td = decodeTimingByte(tByte, tm);
+  uint8_t v0 = 0;
+  if (tOffResolved > 0 && payload && (size_t)(tOffResolved - 1) < plen) v0 = payload[tOffResolved - 1];
+  TimingDecode td = decodeTimingByte(tByte, tm, v0);
   if (strcmp(source, "timingOnSec") == 0) return td.onTimeMs / 1000.0f;
   if (strcmp(source, "timingFadeSec") == 0) return td.stretchMs / 1000.0f;
   return 0.0f;
@@ -801,6 +835,10 @@ static void resolveColorSource(JsonObject srcObj, const uint8_t* payload, size_t
       }
       const char* scale = channelGroup["scale"] | "bitReplicate6to8";
       if (strcmp(scale, "bitReplicate6to8") == 0) return scale6To8((uint8_t)chRaw);
+      if (strcmp(scale, "times2") == 0) {
+        uint16_t n = (uint16_t)(chRaw & 0x7F) * 2;
+        return n > 255 ? 255 : (uint8_t)n;
+      }
       // "direct8" / "none" / unrecognized → pass through full extracted value
       return (uint8_t)chRaw;
     };
@@ -1017,7 +1055,9 @@ static FadeOutDecode decodeRuleFadeOut(const JsonObject& rule,
       : (uint8_t)fallbackValueOrZero(timing);
     const char* timingModelId = timing["timingModelId"] | "";
     JsonObject timingModel = findTimingModelById(timingModelId);
-    TimingDecode td = decodeTimingByte(timingByte, timingModel);
+    uint8_t v0 = 0;
+    if (offsetResolved > 0 && payload && (size_t)(offset - 1) < plen) v0 = payload[offset - 1];
+    TimingDecode td = decodeTimingByte(timingByte, timingModel, v0);
     stretchMs = td.stretchMs;
   } else {
     JsonObject fb = rule["fallbackDuration"].as<JsonObject>();
@@ -1071,7 +1111,9 @@ static void beginTimedRuleOnPhase(const JsonObject& rule, const uint8_t* payload
       : (uint8_t)fallbackValueOrZero(timing);
     timingModelId = timing["timingModelId"] | "";
     JsonObject timingModel = findTimingModelById(timingModelId);
-    td = decodeTimingByte(timingByte, timingModel);
+    uint8_t v0 = 0;
+    if (offsetResolved > 0 && payload && (size_t)(offset - 1) < plen) v0 = payload[offset - 1];
+    td = decodeTimingByte(timingByte, timingModel, v0);
     cooldownSec = timing["cooldownSec"] | 2;
     haveSchedule = true;
   } else {
@@ -1575,6 +1617,10 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
           }
           const char* scale = channelGroup["scale"] | "bitReplicate6to8";
           if (strcmp(scale, "bitReplicate6to8") == 0) return scale6To8((uint8_t)chRaw);
+          if (strcmp(scale, "times2") == 0) {
+            uint16_t n = (uint16_t)(chRaw & 0x7F) * 2;
+            return n > 255 ? 255 : (uint8_t)n;
+          }
           if (strcmp(scale, "direct8") == 0) return (uint8_t)chRaw;
           return (uint8_t)chRaw;  // "none" or unrecognized
         };

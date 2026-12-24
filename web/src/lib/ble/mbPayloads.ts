@@ -47,54 +47,46 @@ export function encodeMb6BitChannel(ch0to63, extras: any = {}) {
   return v & 0xff;
 }
 
-export function buildMbSingle(paletteIdx, mask = 0, timing = 0x09, vibration = 0) {
-  const out = new Array(9);
-  out[0] = 0xE1; out[1] = 0x00; out[2] = 0xE9; out[3] = 0x05; out[4] = 0x00; out[5] = timing;
-  if (mask > 7 || (mask & 0xF8)) {
-    out[6] = mask;
-    out[7] = paletteIdx & 0x1F;
-  } else {
-    out[6] = 0x0E;
-    out[7] = (((mask & 0x07) << 5) | (paletteIdx & 0x1F)) & 0xFF;
-  }
-  out[8] = mbVibByte(vibration);
-  return out;
+export function buildMbSingle(paletteIdx, mask = 0, timing = 0x09, vibration = 0, marker = 0xE0) {
+  const maskBits = mask === 1 ? 0x20 : mask === 2 ? 0x40 : mask === 3 ? 0x60 : mask === 4 ? 0x80 : 0xE0;
+  const program = [0x0E, ((maskBits & 0xE0) | (paletteIdx & 0x1F)) & 0xFF];
+  if (vibration) program.push(mbVibByte(vibration));
+  return [marker & 0xff, 0x00, 0xE9, 2 + program.length, 0x00, timing & 0xff, ...program];
 }
 
-export function buildMbDual(innerIdx, outerIdx, timing = 0x22, vibration = 0) {
-  return [
-    0xE2, 0x00, 0xE9, 0x06, 0x00, timing, 0x0F,
-    (0x40 | (innerIdx & 0x1F)) & 0xFF,
-    (0x40 | (outerIdx & 0x1F)) & 0xFF,
-    mbVibByte(vibration),
-  ];
+export function buildMbDual(innerIdx, outerIdx, timing = 0x09, vibration = 0, marker = 0xE0) {
+  const program = [0x0F, (0x40 | (innerIdx & 0x1F)) & 0xFF, (0xE0 | (outerIdx & 0x1F)) & 0xFF];
+  if (vibration) program.push(mbVibByte(vibration));
+  return [marker & 0xff, 0x00, 0xE9, 2 + program.length, 0x00, timing & 0xff, ...program];
 }
 
-export function buildMbRgb(red, green, blue, timing = 0x0E, vibration = 0) {
-  return [
-    0xE1, 0x00, 0xE9, 0x08, 0x00, timing, 0xD2, 0x55,
-    ((red & 0x3F) << 1) & 0xFF,
-    ((green & 0x3F) << 1) & 0xFF,
-    ((blue & 0x3F) << 1) & 0xFF,
-    mbVibByte(vibration),
-  ];
+export function buildMbRgb(red, green, blue, timing = 0x09, vibration = 0, marker = 0xE0) {
+  const clamp7 = (n) => Math.max(0, Math.min(0x7F, Number(n) || 0));
+  const program = [0xD2, 0x55, clamp7(red), clamp7(green), clamp7(blue)];
+  if (vibration) program.push(mbVibByte(vibration));
+  return [marker & 0xff, 0x00, 0xE9, 2 + program.length, 0x00, timing & 0xff, ...program];
 }
 
-export function buildMbFive(tl, bl, br, tr, center, timing = 0x0E, vibration = 0, patternNibble = null) {
+export function buildMbFive(tl, bl, br, tr, center, timing = 0x09, vibration = 0, patternNibble = null, marker = 0xE0) {
   const slot = (pal) => (patternNibble == null
-    ? mbFiveSlotByte(pal)
+    ? ((0xE0 | (pal & 0x1F)) & 0xFF)
     : mbColorByte(pal, patternNibble));
-  return [
-    0xE1, 0x00, 0xE9, 0x09, 0x00, timing, 0x0F,
-    slot(tl),
-    slot(bl),
-    slot(br),
+  const program = [
+    0x0F,
+    (0xA0 | (center & 0x1F)) & 0xFF,
     slot(tr),
-    slot(center),
-    mbVibByte(vibration),
+    slot(br),
+    slot(bl),
+    slot(tl),
   ];
+  if (vibration) program.push(mbVibByte(vibration));
+  return [marker & 0xff, 0x00, 0xE9, 2 + program.length, 0x00, timing & 0xff, ...program];
 }
 
 export function buildMbPing() {
   return [0xCC, 0x03, 0x00, 0x00, 0x00];
+}
+
+export function buildMbBenchWake(marker = 0xE0) {
+  return [marker & 0xff, 0x00, 0xCC, 0x05, 0x01, 0x01, 0x00, 0xA6, 0x00];
 }

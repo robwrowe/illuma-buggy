@@ -318,7 +318,7 @@ Then a chunked `rule_log` envelope assembling to a JSON array body.
 
 **`override` values:** `0`=NONE · `1`=ZONE · `2`=MANUAL · `3`=SHOW_MODE · `4`=BLE_EFFECT
 
-Priority: BLE Effect > Show Mode > Manual > Zone. MagicBand+ and Starlight Wand share `BLE_EFFECT` (same priority tier); per-rule exclusivity flags arbitrate between them.
+Priority: Show Mode > BLE Effect > Manual > Zone. Status integers stay `3` = show and `4` = BLE effect. MagicBand+ and Starlight Wand share `BLE_EFFECT`; while a show look is held, Disney packets are decoded and logged and the strip stays on the show. Per-rule exclusivity flags arbitrate between MagicBand+ and Starlight Wand.
 
 When WiFi/WLED is up, `brightness` is refreshed from WLED `/json/si` before status is emitted (avoids cold default `128`).
 

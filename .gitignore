@@ -27,3 +27,4 @@ tools/wave-classifier-server/.venv/
 tools/wave-classifier-server/**/__pycache__/
 tools/wave-classifier/**/*.egg-info/
 /tools/wave-classifier/captures
+/app/modules/illuma-keepalive/android/build

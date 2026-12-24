@@ -30,23 +30,64 @@ static bool looksLikeWandPayload(const uint8_t* payload, size_t plen) {
 // payload[] here is already the raw mfr-data buffer starting at the
 // Disney envelope byte (same convention hexPrefix rules match against;
 // the 8301 two-byte BLE header is stripped before this point).
-static bool isE9FamilyPayload(const uint8_t* payload, size_t plen) {
-  if (!payload) return false;
-  if (plen >= 1 && payload[0] == 0xE9) return true;
-  if (plen >= 3 &&
-      (payload[0] & 0xF0) == 0xE0 && payload[0] != 0xE9 &&
-      payload[1] == 0x00 &&
-      payload[2] == 0xE9) {
-    return true;
+static void stripMbMarker(const uint8_t* payload, size_t plen,
+                          const uint8_t*& body, size_t& bodyLen) {
+  body = payload;
+  bodyLen = plen;
+  if (payload && plen >= 2 && isMbEnvelopeByte(payload[0]) && payload[1] == 0x00) {
+    body = payload + 2;
+    bodyLen = plen - 2;
+  }
+}
+
+static bool tlvHasE9(const uint8_t* payload, size_t plen) {
+  if (!payload || plen == 0) return false;
+  if (payload[0] == 0xE9) return true;
+  const uint8_t* body;
+  size_t bodyLen;
+  stripMbMarker(payload, plen, body, bodyLen);
+  size_t i = 0;
+  while (i + 1 < bodyLen) {
+    uint8_t tag = body[i];
+    uint8_t len = body[i + 1];
+    if (tag == 0xE9) return true;
+    if (i + 2 + len > bodyLen) break;
+    i += 2 + len;
   }
   return false;
 }
 
+static bool isE9FamilyPayload(const uint8_t* payload, size_t plen) {
+  return tlvHasE9(payload, plen);
+}
+
+static bool isInfraOrReplyKind(DisneyPacketKind kind) {
+  switch (kind) {
+    case DisneyPacketKind::CC_WAKE:
+    case DisneyPacketKind::C0_BAND_REPLY:
+    case DisneyPacketKind::C1_FILTER:
+    case DisneyPacketKind::C3_EXPERIENCE:
+    case DisneyPacketKind::C4_EXPERIENCE:
+    case DisneyPacketKind::C5_EXPERIENCE:
+    case DisneyPacketKind::E4_FILTER:
+    case DisneyPacketKind::E5_FILTER:
+    case DisneyPacketKind::E6_PARTY:
+      return true;
+    default:
+      return false;
+  }
+}
+
 bool mbEffectIsRepeatAdvert(const uint8_t* payload, size_t plen) {
   if (plen == 0 || lastMbEffectLen == 0) return false;
-  size_t n = plen < sizeof(lastMbEffectPayload) ? plen : sizeof(lastMbEffectPayload);
-  if (n != lastMbEffectLen) return false;
-  if (memcmp(payload, lastMbEffectPayload, n) != 0) return false;
+  const uint8_t* a;
+  const uint8_t* b;
+  size_t an, bn;
+  stripMbMarker(payload, plen, a, an);
+  stripMbMarker(lastMbEffectPayload, lastMbEffectLen, b, bn);
+  size_t n = an < sizeof(lastMbEffectPayload) ? an : sizeof(lastMbEffectPayload);
+  if (n != bn) return false;
+  if (memcmp(a, b, n) != 0) return false;
   return currentOverride == BLE_EFFECT;
 }
 
@@ -75,8 +116,21 @@ void applyParsedDisneyPacket(const ParsedDisneyPacket& pkt) {
 
   if (!payload || plen == 0) return;
 
-  if (pkt.kind == DisneyPacketKind::C4_STATUE_CANDIDATE) {
-    notifySwDebug("c4_statue_candidate", payload, plen);
+  if (pkt.kind == DisneyPacketKind::C4_EXPERIENCE) {
+    notifySwDebug("c4_experience", payload, plen);
+  } else if (pkt.kind == DisneyPacketKind::C0_BAND_REPLY) {
+    notifySwDebug("c0_band_reply", payload, plen);
+  } else if (pkt.kind == DisneyPacketKind::C3_EXPERIENCE) {
+    notifySwDebug("c3_experience", payload, plen);
+  } else if (pkt.kind == DisneyPacketKind::C5_EXPERIENCE) {
+    notifySwDebug("c5_experience", payload, plen);
+  } else if (pkt.kind == DisneyPacketKind::CC_WAKE) {
+    notifySwDebug("cc_wake", payload, plen);
+  } else if (pkt.kind == DisneyPacketKind::C1_FILTER ||
+             pkt.kind == DisneyPacketKind::E4_FILTER ||
+             pkt.kind == DisneyPacketKind::E5_FILTER ||
+             pkt.kind == DisneyPacketKind::E6_PARTY) {
+    notifySwDebug("mb_filter", payload, plen);
   }
 
   // Wand cast dedupe
@@ -121,8 +175,7 @@ void applyParsedDisneyPacket(const ParsedDisneyPacket& pkt) {
     }
   } mbPendingGuard;
 
-  if (mbDeferToApp && bleConnected && magicBandEnabled && plen >= 3 &&
-      payload[2] == 0xE9) {
+  if (mbDeferToApp && bleConnected && magicBandEnabled && tlvHasE9(payload, plen)) {
     if (!canTakeOverride(BLE_EFFECT)) return;
     rememberMbEffect(payload, plen);
     notifyMbE9ToApp(payload, plen);
@@ -175,9 +228,13 @@ void applyParsedDisneyPacket(const ParsedDisneyPacket& pkt) {
   }
 
   // Infrastructure noise (wake pings / wand idle) — don't spam unmatched log or default preset
-  bool infraNoise = (plen >= 2 && payload[0] == 0xCC && payload[1] == 0x03) ||
+  bool infraNoise = isInfraOrReplyKind(pkt.kind) ||
+                    (plen >= 1 && payload[0] == 0xCC) ||
                     (plen >= 2 && payload[0] == 0x0F && payload[1] == 0x11);
-  if (infraNoise) return;
+  if (infraNoise) {
+    sdRuleLoggerWrite("observe", "\"kind\":\"infra\"");
+    return;
+  }
 
   // No rule matched
   Serial.printf("[Rule] no match len=%u rssi=%d\n", (unsigned)plen, rssi);

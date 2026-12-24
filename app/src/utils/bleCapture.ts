@@ -103,8 +103,12 @@ export function describeBlePacket(tag: string, hex: string): string {
   const parsed = parseE9Packet(bytes);
   if (parsed) return describeParsedE9(parsed);
 
+  const body = (bytes.length >= 2 && bytes[0] >= 0xe0 && bytes[0] <= 0xe3 && bytes[1] === 0x00)
+    ? bytes.slice(2)
+    : bytes;
+
   // Keep noise categories aligned with bleCaptureNoiseTag / ignore filters
-  if (bytes[0] === 0xcc && bytes[1] === 0x03) return 'CC03 wake ping';
+  if (body[0] === 0xcc) return 'CC wake';
 
   if (bytes.length >= 6 && bytes[0] === 0xcf && bytes[1] === 0x0b) {
     const pal = bytes[12] !== undefined ? bytes[12] & 0x1f : -1;
@@ -118,7 +122,10 @@ export function describeBlePacket(tag: string, hex: string): string {
 
   if (bytes.length >= 2 && bytes[0] === 0x0f && bytes[1] === 0x11) return 'Wand idle beacon';
 
-  if (bytes[0] === 0xc4) return 'STATUE? (Fab 50 candidate, unconfirmed)';
+  if (body[0] === 0xc4) return 'C4 experience result';
+  if (body[0] === 0xc0) return 'C0 band ID / battery / firmware';
+  if (body[0] === 0xc3) return 'C3 gesture experience';
+  if (body[0] === 0xc5) return 'C5 targeted experience';
 
   return tag;
 }

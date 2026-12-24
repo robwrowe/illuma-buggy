@@ -63,6 +63,7 @@ module.exports = ({ config }) => ({
       "android.permission.CHANGE_WIFI_MULTICAST_STATE",
       "android.permission.ACCESS_COARSE_LOCATION",
       "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.NFC",
     ],
   },
   plugins: [
@@ -86,6 +87,13 @@ module.exports = ({ config }) => ({
     ],
     "expo-notifications",
     "expo-document-picker",
+    [
+      "react-native-nfc-manager",
+      {
+        nfcPermission: "IllumaBuggy reads MagicBand NFC tags to save band IDs.",
+        includeNdefEntitlement: false,
+      },
+    ],
     "./plugins/withConnectedDeviceFgs",
     ["expo-build-properties", { android: { usesCleartextTraffic: true } }],
   ],

@@ -46,7 +46,7 @@ void transportOnUartPacket(const ParsedDisneyPacket& pkt) {
   if (uartRxPacketCount <= 40 || (uartRxPacketCount % 25) == 0) {
     Serial.printf("[UART] recv packet #%lu kind=%u op=0x%04X%s\n",
                   (unsigned long)uartRxPacketCount, (unsigned)pkt.kind, (unsigned)pkt.opcode,
-                  pkt.kind == DisneyPacketKind::C4_STATUE_CANDIDATE ? " STATUE?" : "");
+                  pkt.kind == DisneyPacketKind::C4_EXPERIENCE ? " C4" : "");
   }
   queueParsedPacket(pkt);
 }

@@ -14,6 +14,7 @@ import type {
 } from '../utils/segmentLayouts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { normalizeMagicBands, type MagicBandPoolEntry } from '../utils/magicBandPool';
 
 export type {
   PresetColorRefEntry,
@@ -460,6 +461,8 @@ interface AppState {
   ftbPresetId: string;
   setFtbPresetId: (id: string) => void;
   wandLab: WandLabConfig;
+  magicBands: MagicBandPoolEntry[];
+  setMagicBands: (bands: MagicBandPoolEntry[]) => void;
 
   // BLE packet capture (parade / show recording)
   bleCaptureActive:       boolean;
@@ -844,6 +847,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   showProtectsZones:      false,
   ftbPresetId:            '',
   wandLab:                DEFAULT_WAND_LAB,
+  magicBands:             [],
+  setMagicBands: (magicBands) => { set({ magicBands: normalizeMagicBands(magicBands) }); get().saveToStorage(); },
 
   // Presets
   setPresets: (presets) => set({ presets }),
@@ -1243,7 +1248,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                     'bleCaptureIgnoreTags',
                     'customPalettes','savedColors','paletteSets','activePaletteSetId',
                     'customSegmentLayouts','parks','showModeConfig','showBindings','showSettings',
-                    'showInstanceOverrides','cues','ftbPresetId','wandLab',
+                    'showInstanceOverrides','cues','ftbPresetId','wandLab','magicBands',
                     'wledEffects','wledPalettes','wledFxData'];
       const d: Record<string, any> = {};
       failedLoadKeys.clear();
@@ -1331,6 +1336,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [],
         ftbPresetId:        d.ftbPresetId        ?? '',
         wandLab:            d.wandLab            ?? DEFAULT_WAND_LAB,
+        magicBands:         normalizeMagicBands(d.magicBands),
       });
 
       // One-time: presets saved to board NVS via the old legacy-fallback shape (wled-keyed,
@@ -1450,6 +1456,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ['cues',               JSON.stringify(s.cues)],
         ['ftbPresetId',        JSON.stringify(s.ftbPresetId)],
         ['wandLab',            JSON.stringify(s.wandLab)],
+        ['magicBands',         JSON.stringify(s.magicBands)],
       ];
       await AsyncStorage.multiSet(pairs.filter(([key]) => !failedLoadKeys.has(key)));
     } catch (e) { console.error('[Store] Save error:', e); }
@@ -1557,6 +1564,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       showInstanceOverrides: s.showInstanceOverrides,
       cues: s.cues,
       ftbPresetId: s.ftbPresetId, wandLab: s.wandLab,
+      magicBands: s.magicBands,
     };
   },
 
@@ -1609,6 +1617,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : [],
       ftbPresetId:        (m.ftbPresetId as string) ?? '',
       wandLab:            (m.wandLab as WandLabConfig) ?? DEFAULT_WAND_LAB,
+      magicBands:         normalizeMagicBands(m.magicBands),
     });
     get().saveToStorage();
   },
