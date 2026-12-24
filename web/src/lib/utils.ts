@@ -219,6 +219,7 @@ export const DEFAULT_DATA: AppData = {
   showInstanceOverrides: {},
   cues: [],
   wandLab: { simIp: 'illuma-wandsim.local', log: [] },
+  magicBands: [],
   ftbPresetId: '',
   mbMapping: null, // filled by normalizeMbMapping on load
 };

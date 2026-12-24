@@ -5,7 +5,6 @@ import {
   Button,
   Group,
   ScrollArea,
-  SimpleGrid,
   Stack,
   Tabs,
   Text,
@@ -15,14 +14,7 @@ import {
 import { useMediaQuery } from '@mantine/hooks';
 import { Field } from '../shared/Field';
 import { SearchableSelect } from '../shared/SearchableSelect';
-import {
-  MB_PAL_OFF,
-  MB_PATTERN_MODES,
-  SW_FX_PRESET_BYTES,
-  WAND_LAB_MB_CMDS,
-  mbPaletteOptions,
-} from '../../lib/ble/mbConstants';
-import { buildMbDual, buildMbFive, buildMbPing, buildMbRgb, buildMbSingle } from '../../lib/ble/mbPayloads';
+import { SW_FX_PRESET_BYTES } from '../../lib/ble/mbConstants';
 import { bytesToHex, parseHexToBytes, sendHex } from '../../lib/ble/wandSimClient';
 import { deriveOpcodeFromHex } from '../../lib/ble/e9Decode';
 import { DEFAULT_DATA, generateId } from '../../lib/utils';
@@ -38,6 +30,7 @@ import { WandLabLogPanel } from './WandLabLogPanel';
 import { WandLabPacketSequence } from './WandLabPacketSequence';
 import { WandLabQuickCommands } from './WandLabQuickCommands';
 import { WandLabShowPanel } from './WandLabShowPanel';
+import { WandLabShowBuilderTab } from './WandLabShowBuilderTab';
 import { SweepByteIndex, WandLabSweepPanel } from './WandLabSweepPanel';
 import { SweepQueuePanel } from './SweepQueuePanel';
 import { useWaveClassifierBackend } from '../../lib/ble/useWaveClassifierBackend';
@@ -95,14 +88,6 @@ export function WandLabTab({ data, update }) {
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState('');
   const [logFilter, setLogFilter] = useWandLabUiState('logFilter', '');
-  const [mbCmd, setMbCmd] = useWandLabUiState('mb.cmd', 'single');
-  const [mbPal, setMbPal] = useWandLabUiState('mb.pal', String(MB_PAL_OFF));
-  const [mbMask, setMbMask] = useWandLabUiState('mb.mask', '0');
-  const [mbInner, setMbInner] = useWandLabUiState('mb.inner', '21');
-  const [mbOuter, setMbOuter] = useWandLabUiState('mb.outer', '0');
-  const [mbRgb, setMbRgb] = useWandLabUiState('mb.rgb', () => ({ r: 63, g: 0, b: 0 }));
-  const [mbFive, setMbFive] = useWandLabUiState('mb.five', () => ({ tl: '0', bl: '2', br: '21', tr: '8', c: '19' }));
-  const [mbPattern, setMbPattern] = useWandLabUiState('mb.pattern', 'solid');
   const [hexPaste, setHexPaste] = useWandLabUiState('editor.hexPaste', '');
   const [editingLogId, setEditingLogId] = useState<any>(null);
   const [sweepIndices, setSweepIndices] = useWandLabUiState('editor.sweepIndices', () => []);
@@ -111,8 +96,6 @@ export function WandLabTab({ data, update }) {
   const [analyzerSession, setAnalyzerSession] = useWandLabUiState('analyzer.session', () => ({ ...EMPTY_ANALYZER_SESSION }));
   const [customBitFields, setCustomBitFields] = useWandLabUiState('lab.customBitFields', () => []);
   const [logCollapsed, setLogCollapsed] = useWandLabUiState('log.collapsed', false);
-
-  const palOpts = mbPaletteOptions();
 
   const setByteArray = (b, key) => {
     setPresetKey(key);
@@ -185,31 +168,6 @@ export function WandLabTab({ data, update }) {
     )));
   };
 
-  const buildMbCommandBytes = () => {
-    const p = (v) => parseInt(v, 10) & 0x1F;
-    switch (mbCmd) {
-      case 'single':
-        return buildMbSingle(p(mbPal), parseInt(mbMask, 10) || 0);
-      case 'dual':
-        return buildMbDual(p(mbInner), p(mbOuter));
-      case 'rgb':
-        return buildMbRgb(mbRgb.r, mbRgb.g, mbRgb.b);
-      case 'five':
-        return buildMbFive(p(mbFive.tl), p(mbFive.bl), p(mbFive.br), p(mbFive.tr), p(mbFive.c));
-      case 'pattern': {
-        const mode = MB_PATTERN_MODES.find((m) => m.id === mbPattern) || MB_PATTERN_MODES[0];
-        const pal = p(mbPal);
-        return buildMbFive(pal, pal, pal, pal, pal, 0x0E, 0, mode.nibble);
-      }
-      case 'ping':
-        return buildMbPing();
-      default:
-        return [];
-    }
-  };
-
-  const loadMbCommand = () => setByteArray(buildMbCommandBytes(), `mb:${mbCmd}`);
-
   const sendBytes = async (payload) => {
     const ip = (lab.simIp || '').trim();
     if (!ip) { setStatus('Set simulator IP first'); return false; }
@@ -236,12 +194,6 @@ export function WandLabTab({ data, update }) {
       }),
     });
     setStatus(`Created draft rule "${draftRule.name}" — open Settings → Rules to finish it`);
-  };
-
-  const sendMbCommand = async () => {
-    const b = buildMbCommandBytes();
-    setByteArray(b, `mb:${mbCmd}`);
-    await sendBytes(b);
   };
 
   const addLogEntry = ({ note: logNote, presetKey: pk, snapshot: snapOverride, bytes: bytesOverride, forceNew }: any = {}) => {
@@ -535,97 +487,15 @@ export function WandLabTab({ data, update }) {
             </Tabs.Panel>
 
             <Tabs.Panel value="mb" pt="md">
-              <Stack gap="md">
-                <Text size="xs" c="dimmed">
-                  Build standard MB packets (same builders as WandSimulator). Load into the byte editor or send directly.
-                </Text>
-                <Field label="Command">
-                  <SearchableSelect
-                    value={mbCmd}
-                    allowEmpty={false}
-                    onChange={setMbCmd}
-                    options={WAND_LAB_MB_CMDS.map((c) => ({ value: c.id, label: c.label, searchText: c.label }))}
-                  />
-                </Field>
-                {mbCmd === 'single' && (
-                  <>
-                    <Field label="Palette">
-                      <SearchableSelect value={mbPal} allowEmpty={false} onChange={setMbPal} options={palOpts} />
-                    </Field>
-                    <Field label="LED mask (0 = all; bit N = band N)">
-                      <TextInput type="number" min={0} max={255} value={mbMask} onChange={(e) => setMbMask(e.target.value)} />
-                    </Field>
-                  </>
-                )}
-                {mbCmd === 'dual' && (
-                  <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                    <Field label="Inner ring">
-                      <SearchableSelect value={mbInner} allowEmpty={false} onChange={setMbInner} options={palOpts} />
-                    </Field>
-                    <Field label="Outer ring">
-                      <SearchableSelect value={mbOuter} allowEmpty={false} onChange={setMbOuter} options={palOpts} />
-                    </Field>
-                  </SimpleGrid>
-                )}
-                {mbCmd === 'rgb' && (
-                  <SimpleGrid cols={{ base: 1, xs: 3 }}>
-                    {['r', 'g', 'b'].map((ch) => (
-                      <Field key={ch} label={`${ch.toUpperCase()} (0–63)`}>
-                        <TextInput
-                          type="number"
-                          min={0}
-                          max={63}
-                          value={mbRgb[ch]}
-                          onChange={(e) => setMbRgb((prev) => ({
-                            ...prev,
-                            [ch]: Math.max(0, Math.min(63, parseInt(e.target.value, 10) || 0)),
-                          }))}
-                        />
-                      </Field>
-                    ))}
-                  </SimpleGrid>
-                )}
-                {mbCmd === 'five' && (
-                  <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                    {[
-                      ['tl', 'Top-left'], ['bl', 'Bottom-left'], ['br', 'Bottom-right'],
-                      ['tr', 'Top-right'], ['c', 'Center'],
-                    ].map(([key, label]) => (
-                      <Field key={key} label={label}>
-                        <SearchableSelect
-                          value={mbFive[key]}
-                          allowEmpty={false}
-                          onChange={(v) => setMbFive((prev) => ({ ...prev, [key]: v }))}
-                          options={palOpts}
-                        />
-                      </Field>
-                    ))}
-                  </SimpleGrid>
-                )}
-                {mbCmd === 'pattern' && (
-                  <>
-                    <Field label="Pattern">
-                      <SearchableSelect
-                        value={mbPattern}
-                        allowEmpty={false}
-                        onChange={setMbPattern}
-                        options={MB_PATTERN_MODES.map((m) => ({ value: m.id, label: m.label, searchText: m.label }))}
-                      />
-                    </Field>
-                    <Field label="Color">
-                      <SearchableSelect value={mbPal} allowEmpty={false} onChange={setMbPal} options={palOpts} />
-                    </Field>
-                  </>
-                )}
-                <Group gap="xs" wrap="wrap">
-                  <Button variant="default" onClick={() => { loadMbCommand(); setLabTab('bytes'); }} style={{ flex: '1 1 140px' }}>
-                    Load into editor
-                  </Button>
-                  <Button onClick={sendMbCommand} loading={sending} style={{ flex: '1 1 140px' }}>
-                    Send MB command
-                  </Button>
-                </Group>
-              </Stack>
+              <WandLabShowBuilderTab
+                data={data}
+                update={update}
+                simIp={lab.simIp}
+                sending={sending}
+                onSend={sendBytes}
+                onLoadBytes={(arr, key) => { setByteArray(arr, key); setLabTab('bytes'); }}
+                onStatus={setStatus}
+              />
             </Tabs.Panel>
 
             <Tabs.Panel value="bytes" pt="md">

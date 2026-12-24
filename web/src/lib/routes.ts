@@ -13,7 +13,7 @@ export const APP_TABS = [
 
 export const WAND_LAB_SECTIONS = [
   { path: 'quick', label: 'Quick' },
-  { path: 'mb', label: 'MagicBand+' },
+  { path: 'mb', label: 'Show builder' },
   { path: 'bytes', label: 'Byte editor' },
   { path: 'tail', label: 'Tail builder' },
   { path: 'fuzz', label: 'Fuzz' },

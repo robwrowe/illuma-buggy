@@ -32,6 +32,15 @@ export function disneyPayload(bytes) {
 /** E9 opcode from Disney payload (mirrors app/src/utils/e9Parser.ts). */
 export function extractE9Opcode(payload) {
   const p = Array.from(payload || []);
+  let i = 0;
+  if (p.length >= 2 && p[0] >= 0xe0 && p[0] <= 0xe3 && p[1] === 0x00) i = 2;
+  while (i + 1 < p.length) {
+    const tag = p[i];
+    const len = p[i + 1] & 0x1f;
+    if (tag === 0xe9) return (0xe9 << 8) | p[i + 1];
+    if (i + 2 + len > p.length) break;
+    i += 2 + len;
+  }
   if (p.length >= 4 && (p[0] === 0xe1 || p[0] === 0xe2) && p[2] === 0xe9) {
     return (p[2] << 8) | p[3];
   }

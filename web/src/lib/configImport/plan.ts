@@ -783,7 +783,10 @@ export function exportSelection(incoming: AppData, selection: Selection): any {
     for (const field of BEHAVIOR_FIELDS) delete out[field];
   }
   if (!sections.has('showSettings')) delete out.showSettings;
-  if (!sections.has('wandLab')) delete out.wandLab;
+  if (!sections.has('wandLab')) {
+    delete out.wandLab;
+    delete out.magicBands;
+  }
   if (!sections.has('mbSettings')) {
     delete out.ftbPresetId;
     if (out.mbMapping) {

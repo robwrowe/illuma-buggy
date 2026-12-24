@@ -191,6 +191,20 @@ export interface WandLabState {
   [key: string]: unknown;
 }
 
+export interface MagicBandPoolEntry {
+  id: string;
+  name: string;
+  longRangeId: string;
+  advertisedId: string;
+  firmware: string;
+  batteryPct: number | null;
+  lastSeenAt: number | null;
+  lastRssi: number | null;
+  group: number;
+  party: string;
+  notes: string;
+}
+
 export interface ParadeDetection {
   enabled: boolean;
   beaconOpcodeHexPrefix: string;
@@ -244,6 +258,7 @@ export interface AppData {
   showInstanceOverrides: Record<string, ShowInstanceOverride>;
   cues: ShowCue[];
   wandLab: WandLabState;
+  magicBands: MagicBandPoolEntry[];
   ftbPresetId: string;
   mbMapping: MbMapping | null;
   exportedAt?: string;

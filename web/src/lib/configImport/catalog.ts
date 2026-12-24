@@ -111,7 +111,7 @@ export const SECTION_HINT: Partial<Record<SectionId, string>> = {
   showSettings: 'Show timing defaults. Per-show instance overrides are left out.',
   mbSettings: 'Default preset, fade-to-black preset, 32-color palette, random pool, parade detection.',
   mbRegionalSegments: 'Legacy regional layout. Replaced as a whole.',
-  wandLab: 'Simulator IP and the Wand Lab log. Left unchecked unless you opt in.',
+  wandLab: 'Simulator IP, Wand Lab log, and the MagicBand pool. Left unchecked unless you opt in.',
 };
 
 const SKIP_PRESET_MAP_IDS = new Set(['', '__custom__']);
@@ -487,7 +487,7 @@ export function offeredFromRaw(raw: unknown): { kinds: ItemKind[]; sections: Sec
     ));
   if (mbSettings) sections.push('mbSettings');
   if (mb && hasOwn(mb, 'segments')) sections.push('mbRegionalSegments');
-  if (hasOwn(src, 'wandLab')) sections.push('wandLab');
+  if (hasOwn(src, 'wandLab') || hasOwn(src, 'magicBands')) sections.push('wandLab');
 
   return { kinds, sections };
 }
@@ -579,6 +579,9 @@ export function applySections(
   }
   if (want.has('wandLab') && source.wandLab) {
     next.wandLab = structuredClone(source.wandLab);
+  }
+  if (want.has('wandLab') && Array.isArray(source.magicBands)) {
+    next.magicBands = structuredClone(source.magicBands);
   }
 
   if (want.has('mbSettings') || want.has('mbRegionalSegments')) {

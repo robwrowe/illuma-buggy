@@ -17,6 +17,7 @@ import {
   normalizeHex,
   normalizeZoneRecord,
 } from './utils';
+import { normalizeMagicBands } from './ble/mbShowProgram';
 
 export function loadAppData(stored: Partial<AppData> | null | undefined): AppData {
   let merged = stored ? { ...DEFAULT_DATA, ...stored } : { ...DEFAULT_DATA };
@@ -57,6 +58,7 @@ export function loadAppData(stored: Partial<AppData> | null | undefined): AppDat
   if (!(merged.wandLab.simIp || '').trim()) {
     merged.wandLab = { ...merged.wandLab, simIp: DEFAULT_DATA.wandLab.simIp };
   }
+  merged.magicBands = normalizeMagicBands(merged.magicBands);
   // Drop legacy region-keyed layout list (superseded by mbMapping.segmentMaps).
   const legacy = merged as AppData & {
     mbSegmentLayouts?: unknown;
