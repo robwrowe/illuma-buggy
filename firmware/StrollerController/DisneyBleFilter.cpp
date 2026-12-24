@@ -27,7 +27,7 @@ static bool tlvHasTag(const uint8_t* p, size_t pl, uint8_t tag) {
   size_t i = 0;
   while (i + 1 < n) {
     uint8_t t = body[i];
-    uint8_t len = body[i + 1];
+    uint8_t len = body[i + 1] & 0x1F;
     if (t == tag) return true;
     if (i + 2 + len > n) break;
     i += 2 + len;

@@ -6,7 +6,7 @@ import { moreStyles } from './moreStyles';
 import { newBandId, type MagicBandPoolEntry } from '../../utils/magicBandPool';
 import { readMagicBandNfc } from '../../utils/magicBandNfc';
 import { startPhoneBleScan } from '../../utils/phoneBleScan';
-import { advertisedIdFromC0 } from '../../utils/mbTlv';
+import { parseC0Reply, parseC4Reply } from '../../utils/mbTlv';
 import { disneyPayload, hexToBytes } from '../../utils/e9Parser';
 
 export default function MagicBandsScreen() {
@@ -21,16 +21,24 @@ export default function MagicBandsScreen() {
   useEffect(() => {
     if (!listening) return undefined;
     const stop = startPhoneBleScan((pkt) => {
-      if (pkt.tag !== 'C0') return;
-      const id = advertisedIdFromC0(disneyPayload(hexToBytes(pkt.hex)));
+      const payload = disneyPayload(hexToBytes(pkt.hex));
+      const reply = pkt.tag === 'C0' ? parseC0Reply(payload) : pkt.tag === 'C4' ? parseC4Reply(payload) : null;
+      const id = reply?.id;
       if (!id) return;
       const pool = useAppStore.getState().magicBands;
       const existing = pool.find((b) => b.advertisedId === id || b.longRangeId === id);
       if (existing) {
         setMagicBands(pool.map((b) => (
-          b.id === existing.id ? { ...b, advertisedId: id, lastSeenAt: Date.now(), lastRssi: pkt.rssi } : b
+          b.id === existing.id ? {
+            ...b,
+            advertisedId: b.longRangeId === id ? b.advertisedId : id,
+            firmware: reply.firmware || b.firmware,
+            batteryPct: 'batteryPct' in reply && reply.batteryPct != null ? reply.batteryPct : b.batteryPct,
+            lastSeenAt: Date.now(),
+            lastRssi: pkt.rssi,
+          } : b
         )));
-        setStatus(`Updated ${existing.name} from C0`);
+        setStatus(`Updated ${existing.name} from ${pkt.tag}`);
         return;
       }
       const entry: MagicBandPoolEntry = {
@@ -38,13 +46,13 @@ export default function MagicBandsScreen() {
         name: name.trim() || `Band ${id.slice(-4)}`,
         longRangeId: '',
         advertisedId: id,
-        firmware: '',
-        batteryPct: null,
+        firmware: reply.firmware || '',
+        batteryPct: 'batteryPct' in reply ? reply.batteryPct : null,
         lastSeenAt: Date.now(),
         lastRssi: pkt.rssi,
         group: 0,
         party: '',
-        notes: 'Added from passive C0 listen',
+        notes: `Added from passive ${pkt.tag} listen`,
       };
       setMagicBands([...pool, entry]);
       setStatus(`Added advertised ID ${id}. Tap NFC for the permanent longRangeID.`);
@@ -112,10 +120,10 @@ export default function MagicBandsScreen() {
           <Text style={s.dataBtnText}>Tap band</Text>
         </TouchableOpacity>
         <TouchableOpacity style={s.dataBtn} onPress={() => setListening((v) => !v)}>
-          <Text style={s.dataBtnText}>{listening ? 'Stop C0 listen' : 'Listen for C0 replies'}</Text>
+          <Text style={s.dataBtnText}>{listening ? 'Stop reply listen' : 'Listen for C0 / C4 replies'}</Text>
         </TouchableOpacity>
         <Text style={s.sectionHint}>
-          C0 listen is receive-only. If no C0 appears, tap NFC instead. BLE-only IDs need a rediscover after the band power-cycles.
+          Reply listen is receive-only. After a wake, C0 carries the advertised ID, battery, and firmware. Before the first wake, C4 carries the permanent longRangeID. If no reply appears, tap NFC instead.
         </Text>
         {!!status && <Text style={s.rowHint}>{status}</Text>}
       </View>
@@ -132,6 +140,11 @@ export default function MagicBandsScreen() {
             />
             <Text style={s.rowHint}>longRangeID {band.longRangeId || '—'}</Text>
             <Text style={s.rowHint}>advertisedId {band.advertisedId || '—'}</Text>
+            {(band.firmware || band.batteryPct != null) && (
+              <Text style={s.rowHint}>
+                {[band.firmware && `fw ${band.firmware}`, band.batteryPct != null && `${band.batteryPct}%`].filter(Boolean).join(' · ')}
+              </Text>
+            )}
             {!!band.notes && <Text style={s.rowHint}>{band.notes}</Text>}
             <TouchableOpacity onPress={() => forget(band.id)}>
               <Text style={{ color: colors.danger }}>Forget</Text>

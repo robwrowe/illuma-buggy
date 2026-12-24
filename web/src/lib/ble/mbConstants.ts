@@ -112,12 +112,69 @@ export function mbPaletteLabel(idx) {
   return String(i);
 }
 
+function parseHexRgb(hex) {
+  const n = parseInt(String(hex || '').replace('#', ''), 16);
+  if (!Number.isFinite(n)) return { r: 0, g: 0, b: 0 };
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function rgbToHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0;
+  let s = 0;
+  if (d) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0));
+    else if (max === g) h = ((b - r) / d + 2);
+    else h = ((r - g) / d + 4);
+    h *= 60;
+  }
+  return { h, s, l };
+}
+
+/** Rainbow starts at red; hues just below 360 sit with the reds. */
+function rainbowHueKey(h) {
+  return h >= 345 ? h - 360 : h;
+}
+
+function paletteRainbowRank(hex, special = 0) {
+  if (special) return { group: 2 + special, hue: 0, light: 0 };
+  const { r, g, b } = parseHexRgb(hex);
+  const { h, s, l } = rgbToHsl(r, g, b);
+  const neutral = s < 0.12 || l < 0.08 || l > 0.92;
+  if (neutral) return { group: 1, hue: 0, light: l };
+  return { group: 0, hue: rainbowHueKey(h), light: l };
+}
+
+export function comparePaletteRainbow(aHex, bHex, aSpecial = 0, bSpecial = 0) {
+  const a = paletteRainbowRank(aHex, aSpecial);
+  const b = paletteRainbowRank(bHex, bSpecial);
+  if (a.group !== b.group) return a.group - b.group;
+  if (a.hue !== b.hue) return a.hue - b.hue;
+  return a.light - b.light;
+}
+
+function paletteSpecialRank(idx) {
+  if (idx === 31 || idx === 0x1f) return 1;
+  return 0;
+}
+
 export function mbPaletteOptions() {
   return Array.from({ length: 32 }, (_, i) => ({
     value: String(i),
     label: mbPaletteLabel(i),
     searchText: mbPaletteLabel(i),
-  }));
+    hex: DEFAULT_MB_WLED_COLORS[i] || '#000000',
+    special: paletteSpecialRank(i),
+  }))
+    .sort((a, b) => comparePaletteRainbow(a.hex, b.hex, a.special, b.special) || Number(a.value) - Number(b.value))
+    .map(({ value, label, searchText }) => ({ value, label, searchText }));
 }
 
 export const DEFAULT_MB_WLED_COLORS = [

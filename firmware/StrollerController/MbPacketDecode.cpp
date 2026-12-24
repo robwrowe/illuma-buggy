@@ -81,7 +81,7 @@ static bool findTag(const TlvView& v, uint8_t tag, const uint8_t*& recBody, uint
   size_t i = 0;
   while (i + 1 < v.bodyLen) {
     uint8_t t = v.body[i];
-    uint8_t len = v.body[i + 1];
+    uint8_t len = v.body[i + 1] & 0x1F;
     if (i + 2 + len > v.bodyLen) return false;
     if (t == tag) {
       recBody = v.body + i + 2;
@@ -118,24 +118,15 @@ static void decodeE9Program(ParsedDisneyPacket& pkt, const uint8_t* rec, uint8_t
     pkt.paletteCount = 1;
     return;
   }
-  if (op == 0x0F && progLen >= 3) {
+  if (op == 0x0F && progLen >= 2) {
     uint8_t countBits = (prog[1] >> 5) & 0x07;
-    if (countBits == 2 && progLen >= 3) {
-      pkt.kind = DisneyPacketKind::E906_DUAL;
+    if (countBits >= 1 && countBits <= 5 && progLen >= (uint8_t)(1 + countBits)) {
       pkt.palettes[0] = prog[1] & 0x1F;
-      pkt.palettes[1] = prog[2] & 0x1F;
-      pkt.paletteCount = 2;
-      return;
-    }
-    if (countBits == 5 && progLen >= 6) {
-      pkt.kind = DisneyPacketKind::E909_FIVE_PALETTE;
-      // Wire order: count+center, TR, BR, BL, TL. Store C, TR, BR, BL, TL.
-      pkt.palettes[0] = prog[1] & 0x1F;
-      pkt.palettes[1] = prog[2] & 0x1F;
-      pkt.palettes[2] = prog[3] & 0x1F;
-      pkt.palettes[3] = prog[4] & 0x1F;
-      pkt.palettes[4] = prog[5] & 0x1F;
-      pkt.paletteCount = 5;
+      for (uint8_t i = 1; i < countBits; i++) pkt.palettes[i] = prog[1 + i] & 0x1F;
+      pkt.paletteCount = countBits;
+      if (countBits == 1) pkt.kind = DisneyPacketKind::E905_SINGLE;
+      else if (countBits == 2) pkt.kind = DisneyPacketKind::E906_DUAL;
+      else pkt.kind = DisneyPacketKind::E909_FIVE_PALETTE;
       return;
     }
   }
@@ -147,9 +138,33 @@ static void decodeE9Program(ParsedDisneyPacket& pkt, const uint8_t* rec, uint8_t
     pkt.paletteCount = 3;
     return;
   }
+  if (op == 0x77 && progLen >= 18 && prog[1] == 0xDE && prog[2] == 0x55) {
+    pkt.kind = DisneyPacketKind::E908_RGB;
+    pkt.palettes[0] = scale7To8(prog[3]);
+    pkt.palettes[1] = scale7To8(prog[4]);
+    pkt.palettes[2] = scale7To8(prog[5]);
+    pkt.paletteCount = 3;
+    return;
+  }
   if (op == 0x48 && progLen >= 2) {
     pkt.kind = DisneyPacketKind::E90E_FLASH;
     return;
+  }
+  if (op == 0x24) {
+    pkt.kind = DisneyPacketKind::E905_SINGLE;
+    pkt.palettes[0] = 0x1D;
+    pkt.paletteCount = 1;
+    return;
+  }
+  for (uint8_t i = 0; i + 10 < progLen; i++) {
+    if (prog[i] == 0xD2 && prog[i + 1] == 0x55 && prog[i + 5] == 0xD2 && prog[i + 6] == 0x58) {
+      pkt.kind = DisneyPacketKind::E908_RGB;
+      pkt.palettes[0] = scale7To8(prog[i + 2]);
+      pkt.palettes[1] = scale7To8(prog[i + 3]);
+      pkt.palettes[2] = scale7To8(prog[i + 4]);
+      pkt.paletteCount = 3;
+      return;
+    }
   }
 
   pkt.hasRawFallback = 1;
@@ -188,7 +203,7 @@ ParsedDisneyPacket decodeDisneyPayload(const uint8_t* payload, size_t plen, unsi
   if (findTag(view, 0xE9, rec, recLen) || (plen >= 2 && payload[0] == 0xE9)) {
     if (!rec && plen >= 2 && payload[0] == 0xE9) {
       rec = payload + 2;
-      recLen = payload[1];
+      recLen = payload[1] & 0x1F;
       if ((size_t)recLen + 2 > plen) recLen = (uint8_t)(plen - 2);
     }
     decodeE9Program(pkt, rec, recLen, payload, plen);

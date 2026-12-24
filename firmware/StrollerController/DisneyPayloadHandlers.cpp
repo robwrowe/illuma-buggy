@@ -49,7 +49,7 @@ static bool tlvHasE9(const uint8_t* payload, size_t plen) {
   size_t i = 0;
   while (i + 1 < bodyLen) {
     uint8_t tag = body[i];
-    uint8_t len = body[i + 1];
+    uint8_t len = body[i + 1] & 0x1F;
     if (tag == 0xE9) return true;
     if (i + 2 + len > bodyLen) break;
     i += 2 + len;

@@ -38,7 +38,7 @@ export function extractE9Opcode(payload) {
   while (i + 1 < p.length) {
     const tag = p[i];
     const len = p[i + 1] & 0x1f;
-    if (tag === 0xe9) return (0xe9 << 8) | p[i + 1];
+    if (tag === 0xe9) return (0xe9 << 8) | len;
     if (i + 2 + len > p.length) break;
     i += 2 + len;
   }

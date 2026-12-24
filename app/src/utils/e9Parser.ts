@@ -4,8 +4,10 @@
  */
 
 import { mbPaletteLabel } from './mbConfig';
+import { findRecord, scale7To8 } from './mbTlv';
 
-export const STANDARD_COLOR_MASK = 0b101; // bits 7-5 — "normal color" mask
+/** 0E all-LED select is E0; 00 and A0 write color slot 0, which every LED shows. */
+export const STANDARD_COLOR_MASK = 0b111;
 
 export type E9Tier = 1 | 2;
 
@@ -178,8 +180,8 @@ export function extractE9Opcode(payload: number[]): number | null {
   if (p.length >= 2 && p[0] >= 0xe0 && p[0] <= 0xe3 && p[1] === 0x00) i = 2;
   while (i + 1 < p.length) {
     const tag = p[i];
-    const len = p[i + 1];
-    if (tag === 0xe9) return (0xe9 << 8) | p[i + 1];
+    const len = p[i + 1] & 0x1f;
+    if (tag === 0xe9) return (0xe9 << 8) | len;
     if (i + 2 + len > p.length) break;
     i += 2 + len;
   }
@@ -210,7 +212,7 @@ export function deriveDisneyOpcodeHex(hex: string): string {
 }
 
 export function opcodeToHex(op: number): string {
-  return `E${op.toString(16).toUpperCase().padStart(4, '0')}`;
+  return op.toString(16).toUpperCase().padStart(4, '0');
 }
 
 /** 6-bit channel (bits 6-1) → 8-bit via bit replication (not naive ×4). */
@@ -233,17 +235,150 @@ export function decode908Channel(b: number): E908Channel {
 }
 
 export function looksLikePaletteByte(b: number): boolean {
-  return ((b >> 5) & 0x07) === STANDARD_COLOR_MASK;
+  return (b & 0x1f) <= 0x1f;
 }
 
 export function decodeColorByte(b: number): E9ColorByte {
   const mask = (b >> 5) & 0x07;
+  const allLeds = mask === 0 || mask === 5 || mask === 7;
   return {
     raw: b,
     mask,
     paletteIndex: b & 0x1f,
-    maskUnusual: mask !== STANDARD_COLOR_MASK,
+    maskUnusual: !allLeds,
   };
+}
+
+const BUILTIN_LOOKS: Record<number, string> = {
+  0x82: 'configurable LED ramps',
+  0x88: 'gradient flash',
+  0x8b: 'center/ring pulse',
+  0x8d: 'center/ring cross-fade',
+  0x8f: 'two-color sparkle',
+  0x90: 'yellow chase',
+  0x92: 'white flashes',
+  0x94: 'heartbeat / pulse',
+  0x95: 'white dimming',
+  0x96: 'gradient LED chase',
+  0x97: 'rainbow cycle',
+  0xa5: 'red/white alternate',
+  0xab: 'ring shimmer',
+  0xae: 'twinkle',
+  0xb1: 'solid red',
+  0xb2: 'solid green',
+  0xb3: 'solid blue',
+  0xb4: 'solid cyan',
+  0xb5: 'solid pink',
+  0xb6: 'solid yellow',
+  0xb7: 'solid purple',
+  0xb8: 'solid orange',
+  0xb9: 'solid white',
+};
+
+function paletteColor(idx: number): E9ColorByte {
+  return { raw: idx & 0x1f, mask: 7, paletteIndex: idx & 0x1f, maskUnusual: false };
+}
+
+function fiveColorsFromProgram(prog: number[], count: number): Record<E909Position, E9ColorByte> {
+  const pals = [prog[1] & 0x1f];
+  for (let i = 1; i < count && 1 + i < prog.length; i++) pals.push(prog[1 + i] & 0x1f);
+  while (pals.length < 5) pals.push(pals[pals.length - 1] ?? 0);
+  return {
+    center: paletteColor(pals[0]),
+    topRight: paletteColor(pals[1]),
+    bottomRight: paletteColor(pals[2]),
+    bottomLeft: paletteColor(pals[3]),
+    topLeft: paletteColor(pals[4]),
+  };
+}
+
+function decodeFindingsShow(bytes: number[]): ParsedE9 | null {
+  const rec = findRecord(bytes, 0xe9) || (bytes[0] === 0xe9
+    ? { tag: 0xe9, len: bytes[1] & 0x1f, body: bytes.slice(2), truncated: false }
+    : null);
+  if (!rec || rec.body.length < 3) return null;
+  const opcode = (0xe9 << 8) | rec.len;
+  const prog = rec.body.slice(2);
+  const op = prog[0];
+  const timing = decodeTimingByte(rec.body[1]);
+
+  if (op === 0x0e && prog.length >= 2) {
+    const color = decodeColorByte(prog[1]);
+    return {
+      ...baseFields(bytes, opcode, 1, 'singleColor', 'full'),
+      kind: 'E905',
+      tier: 1,
+      color,
+      mask8: color.mask,
+      timing,
+      vibration: prog.length > 2 ? prog[2] : undefined,
+    };
+  }
+
+  if (op === 0x0f && prog.length >= 2) {
+    const count = (prog[1] >> 5) & 0x07;
+    if (count === 1) {
+      const color = paletteColor(prog[1]);
+      return {
+        ...baseFields(bytes, opcode, 1, 'singleColor', 'full'),
+        kind: 'E905',
+        tier: 1,
+        color,
+        mask8: 0,
+        timing,
+        vibration: prog.length > 2 ? prog[2] : undefined,
+      };
+    }
+    if (count === 2 && prog.length >= 3) {
+      return {
+        ...baseFields(bytes, opcode, 1, 'dualColor', 'full'),
+        kind: 'E906',
+        tier: 1,
+        inner: paletteColor(prog[1]),
+        outer: paletteColor(prog[2]),
+        timing,
+        vibration: prog.length > 3 ? prog[3] : undefined,
+      };
+    }
+    if (count >= 3 && count <= 5 && prog.length >= 1 + count) {
+      return {
+        ...baseFields(bytes, opcode, 1, 'fivePositionPalette', count === 5 ? 'full' : 'partial'),
+        kind: 'E909',
+        tier: 1,
+        colors: fiveColorsFromProgram(prog, count),
+        timing,
+        vibration: prog.length > 1 + count ? prog[1 + count] : undefined,
+      };
+    }
+  }
+
+  if (op === 0xd2 && prog.length >= 5 && prog[1] === 0x55) {
+    const channels = {
+      r: { raw: prog[2], flash: prog[2] === 0xf6, value6: prog[2] & 0x7f, unkBit0: false },
+      g: { raw: prog[3], flash: prog[3] === 0xf6, value6: prog[3] & 0x7f, unkBit0: false },
+      b: { raw: prog[4], flash: prog[4] === 0xf6, value6: prog[4] & 0x7f, unkBit0: false },
+    };
+    return {
+      ...baseFields(bytes, opcode, 1, 'sixBitColor', 'full'),
+      kind: 'E908',
+      tier: 1,
+      channels,
+      rgb: [scale7To8(prog[2]), scale7To8(prog[3]), scale7To8(prog[4])],
+      opaqueBytes: { b8: prog[0], b9: prog[1] },
+      timing,
+      vibration: prog.length > 5 ? prog[5] : undefined,
+    };
+  }
+
+  if (op === 0x24) return tier2(bytes, opcode, 'Opcode 24 blanks the LEDs');
+  if (op === 0x48 && prog.length >= 2) {
+    const look = BUILTIN_LOOKS[prog[1]] || `built-in ${prog[1].toString(16).toUpperCase()}`;
+    return tier2(bytes, opcode, `Built-in 48 ${prog[1].toString(16).toUpperCase().padStart(2, '0')}: ${look}`);
+  }
+  if (prog.includes(0x78)) return tier2(bytes, opcode, 'Opcode 78: center slot 0, ring slot 1');
+  if (prog.includes(0x89)) return tier2(bytes, opcode, 'Opcode 89: continue only if the unit-number test passes');
+  if (op === 0x77) return tier2(bytes, opcode, 'Per-LED exact RGB (77 DE 55)');
+  return null;
 }
 
 export function decodeTimingByte(b: number): E9TimingByte {
@@ -376,6 +511,8 @@ export function applyUnknownE9Heuristic(payload: number[], opcode: number): numb
 
 export function parseE9Packet(input: number[] | string): ParsedE9 | null {
   const bytes = typeof input === 'string' ? disneyPayload(hexToBytes(input)) : disneyPayload(input);
+  const findings = decodeFindingsShow(bytes);
+  if (findings) return findings;
   const opcode = extractE9Opcode(bytes);
   if (opcode === null) return null;
 
@@ -515,7 +652,7 @@ export function describeParsedE9(parsed: ParsedE9, colors?: string[]): string {
     case 'tier2':
       return `${parsed.opcodeHex} Tier2: ${parsed.reason}`;
     default:
-      return parsed.opcodeHex;
+      return 'E9';
   }
 }
 

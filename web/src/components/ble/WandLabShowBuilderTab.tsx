@@ -7,6 +7,7 @@ import {
   SimpleGrid,
   Stack,
   Text,
+  Textarea,
   TextInput,
 } from '@mantine/core';
 import { Field } from '../shared/Field';
@@ -14,27 +15,25 @@ import { SearchableSelect } from '../shared/SearchableSelect';
 import { generateId } from '../../lib/utils';
 import { bytesToHex, parseHexToBytes, startShow } from '../../lib/ble/wandSimClient';
 import { useWandLabUiState } from '../../lib/ble/wandLabUiState';
+import { decodeShowPaste } from '../../lib/ble/mbShowDecode';
+import { WandLabShowEffectFields } from './WandLabShowEffectFields';
 import {
-  BUILTIN_EFFECTS,
   CC_MODES,
   DEFAULT_SHOW_INPUT,
-  GRADIENTS,
-  LED_MASKS,
   SHOW_RECIPES,
   SHOW_TYPES,
   TARGET_MODES,
   V1_PRESETS,
-  VIBRATION_PATTERNS,
   assignGroupPacket,
   bandTargetId,
-  buildShowProgram,
+  buildShowProgramsFromSteps,
   buildWakePacket,
   bytesToSpacedHex,
   clearPartyPacket,
   closeEnoughWled,
   decodeShowTiming,
+  defaultColorMode,
   encodeV0,
-  firmwarePaletteOptions,
   nextMarker,
   normalizeMagicBand,
   normalizeMagicBands,
@@ -42,62 +41,38 @@ import {
   parseHexBytes,
   resetGroupsPacket,
   setPartyPacket,
+  showStepInput,
   wrapShowPacket,
   type CcMode,
-  type LedMaskId,
   type MagicBandPoolEntry,
-  type Rgb7,
   type ShowBuildInput,
-  type ShowTypeId,
   type TargetMode,
 } from '../../lib/ble/mbShowProgram';
 import type { AppData, AppDataUpdate } from '../../types/app';
 
-const PAL_OPTS = firmwarePaletteOptions();
+type ShowStepState = ShowBuildInput & { id: string; customHex: string };
 
-function palValue(n: number) {
-  return String(n & 0x1f);
+function nextMarkerN(prev: number, steps: number) {
+  let marker = prev;
+  for (let i = 0; i < steps; i += 1) marker = nextMarker(marker);
+  return marker;
 }
 
-function RgbFields({
-  label,
-  value,
-  onChange,
-  allowFlicker = false,
-}: {
-  label: string;
-  value: Rgb7;
-  onChange: (next: Rgb7) => void;
-  allowFlicker?: boolean;
-}) {
-  return (
-    <Stack gap={4}>
-      <Text size="xs" fw={600}>{label}</Text>
-      <SimpleGrid cols={{ base: 3, sm: 3 }}>
-        {(['r', 'g', 'b'] as const).map((ch) => (
-          <Field key={ch} label={`${ch.toUpperCase()} 0–127`}>
-            <TextInput
-              type="number"
-              min={0}
-              max={127}
-              value={value[ch]}
-              onChange={(e) => onChange({
-                ...value,
-                [ch]: Math.max(0, Math.min(127, parseInt(e.target.value, 10) || 0)),
-              })}
-            />
-          </Field>
-        ))}
-      </SimpleGrid>
-      {allowFlicker && (
-        <Checkbox
-          label="Red channel flicker (F6)"
-          checked={!!value.flicker}
-          onChange={(e) => onChange({ ...value, flicker: e.currentTarget.checked })}
-        />
-      )}
-    </Stack>
-  );
+function makeShowStep(partial: Partial<ShowBuildInput> & { id?: string; customHex?: string } = {}): ShowStepState {
+  const input = showStepInput(partial);
+  return {
+    ...input,
+    id: partial.id || generateId(),
+    customHex: partial.customHex || (input.customProgram?.length ? bytesToHex(input.customProgram) : ''),
+  };
+}
+
+function normalizeShowSteps(raw: unknown, fallback: ShowStepState): ShowStepState[] {
+  if (!Array.isArray(raw) || !raw.length) return [fallback];
+  return raw.map((row, index) => {
+    const partial = row && typeof row === 'object' ? row as Partial<ShowBuildInput> & { id?: string; customHex?: string } : {};
+    return makeShowStep({ ...partial, id: partial.id || `step-${index + 1}` });
+  });
 }
 
 export function WandLabShowBuilderTab({
@@ -121,8 +96,10 @@ export function WandLabShowBuilderTab({
   const [marker, setMarker] = useWandLabUiState('show.marker', 0xe0);
   const [autoRotate, setAutoRotate] = useWandLabUiState('show.autoRotate', true);
   const [cc, setCc] = useWandLabUiState('show.cc', 'bench');
-  const [showType, setShowType] = useWandLabUiState('show.type', 'solid');
+  const [showTypeRaw, setShowType] = useWandLabUiState('show.type', 'solid');
+  const legacyShowType = SHOW_TYPES.some((t) => t.id === showTypeRaw) ? showTypeRaw : 'solid';
   const [form, setForm] = useWandLabUiState('show.form', () => ({ ...DEFAULT_SHOW_INPUT }));
+  const [stepsRaw, setStepsRaw] = useWandLabUiState('show.steps', null);
   const [v0Hold, setV0Hold] = useWandLabUiState('show.v0Hold', '0');
   const [v0Delay, setV0Delay] = useWandLabUiState('show.v0Delay', '0');
   const [v1Hex, setV1Hex] = useWandLabUiState('show.v1', '09');
@@ -135,14 +112,39 @@ export function WandLabShowBuilderTab({
   const [partyPrefix, setPartyPrefix] = useWandLabUiState('show.partyPrefix', false);
   const [recipeId, setRecipeId] = useWandLabUiState('show.recipe', '');
   const [customHex, setCustomHex] = useWandLabUiState('show.customHex', '');
+  const [decodePaste, setDecodePaste] = useState('');
+  const [decodeNotes, setDecodeNotes] = useState<string[]>([]);
   const [draftName, setDraftName] = useState('');
   const [draftLong, setDraftLong] = useState('');
   const [draftAdv, setDraftAdv] = useState('');
   const [importPaste, setImportPaste] = useState('');
 
-  const patchForm = (patch: Partial<ShowBuildInput>) => {
-    setForm((prev) => ({ ...prev, ...patch }));
+  const fallbackStep = makeShowStep({
+    id: 'legacy-step',
+    ...form,
+    showType: legacyShowType,
+    vibration: vibe === '' ? null : Number(vibe),
+    customHex,
+    customProgram: legacyShowType === 'custom' ? parseHexToBytes(customHex) : (form.customProgram || []),
+  });
+  const steps = normalizeShowSteps(stepsRaw, fallbackStep);
+
+  const setSteps = (next: ShowStepState[]) => {
+    const safe = next.length ? next : [makeShowStep()];
+    setStepsRaw(safe);
+    setShowType(safe[0].showType);
+    setForm(safe[0]);
+    setCustomHex(safe[0].customHex || '');
+    setVibe(safe[0].vibration == null ? '' : String(safe[0].vibration));
     setRecipeId('');
+  };
+
+  const patchStep = (id: string, patch: Partial<ShowBuildInput> & { customHex?: string }) => {
+    setSteps(steps.map((step) => {
+      if (step.id !== id) return step;
+      const next = makeShowStep({ ...step, ...patch, customHex: patch.customHex ?? step.customHex });
+      return { ...next, id: step.id };
+    }));
   };
 
   const v0 = encodeV0(Number(v0Hold), Number(v0Delay));
@@ -152,36 +154,38 @@ export function WandLabShowBuilderTab({
   const selectedBand = bands.find((b) => b.id === targetBandId) || null;
   const targetId = bandTargetId(selectedBand);
 
-  const input: ShowBuildInput = {
-    ...DEFAULT_SHOW_INPUT,
-    ...form,
-    showType,
-    vibration: vibe === '' ? null : Number(vibe),
+  const partyHex = targetParty || selectedBand?.party || '';
+  const stepInputs = steps.map((step) => showStepInput({
+    ...step,
+    customProgram: step.showType === 'custom' ? parseHexToBytes(step.customHex) : (step.customProgram || []),
+    partyHex,
+  }));
+  const programs = buildShowProgramsFromSteps(stepInputs, {
+    programLimit: cc !== 'off' ? 11 : 18,
     partyProgramPrefix: partyPrefix && targetMode === 'party',
+    partyHex,
+  });
+  const program = programs[programs.length - 1] || [];
+  const showType = steps[steps.length - 1]?.showType || 'solid';
+  const target = {
+    mode: targetMode,
+    bandId: targetId,
+    group: parseInt(targetGroup, 16) || Number(targetGroup) || 0,
     partyHex: targetParty || selectedBand?.party || '',
-    customProgram: showType === 'custom' ? parseHexToBytes(customHex) : (form.customProgram || []),
+    e4IdHex: targetE4,
   };
-
-  const program = buildShowProgram(input);
-  const payload = wrapShowPacket({
-    marker: autoRotate ? marker : marker,
+  const packets = programs.map((prog, i) => wrapShowPacket({
+    marker: programs.length > 1 ? nextMarkerN(marker, i) : marker,
     cc,
-    target: {
-      mode: targetMode,
-      bandId: targetId,
-      group: parseInt(targetGroup, 16) || Number(targetGroup) || 0,
-      partyHex: targetParty || selectedBand?.party || '',
-      e4IdHex: targetE4,
-    },
+    target,
     v0,
     v1,
-    program,
-  });
-
-  const budget = packetBudget(payload, program.length, cc !== 'off');
+    program: prog,
+  }));
+  const payload = packets[packets.length - 1] || [];
+  const budgets = packets.map((pkt, i) => packetBudget(pkt, programs[i].length, cc !== 'off'));
   const wled = closeEnoughWled(showType, program);
-  const liveHex = bytesToSpacedHex(payload);
-  const fullHex = `83 01 ${liveHex}`;
+  const fullHex = packets.map((pkt) => `83 01 ${bytesToSpacedHex(pkt)}`).join('\n');
 
   const rotateAfterSend = () => {
     if (autoRotate) setMarker(nextMarker(marker));
@@ -202,38 +206,78 @@ export function WandLabShowBuilderTab({
   const sendShowBurst = async () => {
     const ip = (simIp || '').trim();
     if (!ip) { onStatus('Set simulator IP first'); return; }
-    if (!payload.length) { onStatus('No bytes to send'); return; }
+    if (!packets.length) { onStatus('No bytes to send'); return; }
     try {
-      const hex = bytesToHex(payload);
-      await startShow(ip, `2000 8301${hex}`);
-      onStatus(`Show burst ${payload.length} bytes`);
-      rotateAfterSend();
+      const body = packets.map((pkt, i) => {
+        const hold = i === packets.length - 1 ? 2000 : 1500;
+        return `${hold} 8301${bytesToHex(pkt)}`;
+      }).join('\n');
+      await startShow(ip, body);
+      onStatus(packets.length > 1
+        ? `Show burst ${packets.length} packets`
+        : `Show burst ${payload.length} bytes`);
+      if (autoRotate) setMarker(nextMarkerN(marker, packets.length));
     } catch (e) {
       onStatus(e.message || 'Show failed — is WandSim on WiFi?');
     }
   };
 
+  const sendShowPackets = async () => {
+    for (let i = 0; i < packets.length; i += 1) {
+      const ok = await onSend(packets[i]);
+      if (!ok) return;
+    }
+    if (autoRotate) setMarker(nextMarkerN(marker, packets.length));
+  };
+
   const applyRecipe = (id: string) => {
     const recipe = SHOW_RECIPES.find((r) => r.id === id);
     if (!recipe) return;
-    setRecipeId(id);
     setTargetMode('everyone');
     setCc('off');
     if (recipe.form) {
       const nextType = recipe.form.showType || 'solid';
-      setShowType(nextType);
-      setForm((prev) => ({ ...prev, ...recipe.form, showType: nextType }));
+      setSteps([makeShowStep({
+        ...recipe.form,
+        showType: nextType,
+        colorMode: recipe.form.colorMode || defaultColorMode(nextType),
+        customHex: recipe.form.customProgram ? bytesToHex(recipe.form.customProgram) : '',
+      })]);
+      setRecipeId(id);
       if (recipe.form.v0 != null) {
         const hold = [0, 0.5, 1, 2][(recipe.form.v0 >> 6) & 3];
         setV0Hold(String(hold));
         setV0Delay(String((recipe.form.v0 & 0x3f) * 20));
       }
       if (recipe.form.v1 != null) setV1Hex(recipe.form.v1.toString(16).toUpperCase().padStart(2, '0'));
-      if (recipe.form.vibration != null) setVibe(String(recipe.form.vibration));
-      else setVibe('');
-      if (recipe.form.customProgram) setCustomHex(bytesToHex(recipe.form.customProgram));
     }
     onStatus(`Loaded recipe ${recipe.label}`);
+  };
+
+  const applyDecodedPaste = () => {
+    const decoded = decodeShowPaste(decodePaste);
+    if (decoded.error) {
+      setDecodeNotes([decoded.error]);
+      onStatus(decoded.error);
+      return;
+    }
+    const first = decoded.packets[0];
+    if (first?.marker != null) setMarker(first.marker);
+    if (first) {
+      setCc(first.cc);
+      setTargetMode(first.targetMode);
+      if (first.group) setTargetGroup(String(first.group));
+      if (first.partyHex) setTargetParty(first.partyHex);
+      if (first.e4IdHex) setTargetE4(first.e4IdHex);
+      setPartyPrefix(first.partyProgramPrefix);
+      const hold = [0, 0.5, 1, 2][(first.v0 >> 6) & 3];
+      setV0Hold(String(hold));
+      setV0Delay(String((first.v0 & 0x3f) * 20));
+      setV1Hex(first.v1.toString(16).toUpperCase().padStart(2, '0'));
+    }
+    setSteps(decoded.steps.map((s) => makeShowStep(s)));
+    setDecodeNotes(decoded.notes);
+    onStatus(`Decoded ${decoded.steps.length} effect${decoded.steps.length === 1 ? '' : 's'}`);
   };
 
   const saveBands = (next: MagicBandPoolEntry[]) => update({ magicBands: next });
@@ -307,7 +351,8 @@ export function WandLabShowBuilderTab({
     <Stack gap="md">
       <Text size="xs" c="dimmed">
         Build MagicBand+ TLV shows from the firmware findings. Marker rotates E0→E3 on each send.
-        Load into the byte editor or send through WandSimulator.
+        Wake with CC, send a show for about 2 s, then return to CC so a held show does not replay every 5 s.
+        Send the black stop once.
       </Text>
 
       <Accordion multiple defaultValue={['packet', 'show', 'bands']}>
@@ -358,7 +403,10 @@ export function WandLabShowBuilderTab({
                   value={v1Hex}
                   allowEmpty={false}
                   onChange={setV1Hex}
-                  options={V1_PRESETS.map((p) => ({ value: p.value, label: p.label, searchText: p.label }))}
+                  options={[
+                    ...V1_PRESETS.map((p) => ({ value: p.value, label: p.label, searchText: p.label })),
+                    ...(V1_PRESETS.some((p) => p.value === v1Hex) ? [] : [{ value: v1Hex, label: `${v1Hex} captured`, searchText: v1Hex }]),
+                  ]}
                 />
               </Field>
             </SimpleGrid>
@@ -373,6 +421,25 @@ export function WandLabShowBuilderTab({
         <Accordion.Item value="show">
           <Accordion.Control>Show</Accordion.Control>
           <Accordion.Panel>
+            <Field label="Decode hex">
+              <Textarea
+                minRows={2}
+                autosize
+                value={decodePaste}
+                onChange={(e) => setDecodePaste(e.currentTarget.value)}
+                placeholder="Paste one or more packets, with or without 83 01"
+              />
+            </Field>
+            <Button size="xs" variant="light" onClick={applyDecodedPaste} mb="sm">
+              Decode into builder
+            </Button>
+            {decodeNotes.length > 0 && (
+              <Stack gap={2} mb="sm">
+                {decodeNotes.map((note) => (
+                  <Text key={note} size="xs" c="dimmed">{note}</Text>
+                ))}
+              </Stack>
+            )}
             <Field label="Recipe">
               <SearchableSelect
                 value={recipeId}
@@ -382,179 +449,40 @@ export function WandLabShowBuilderTab({
                 options={SHOW_RECIPES.map((r) => ({ value: r.id, label: r.label, searchText: r.label }))}
               />
             </Field>
-            <Field label="Show type">
-              <SearchableSelect
-                value={showType}
-                allowEmpty={false}
-                onChange={(v) => { setShowType(v as ShowTypeId); setRecipeId(''); }}
-                options={SHOW_TYPES.map((t) => ({ value: t.id, label: t.label, searchText: t.label }))}
-              />
-            </Field>
-
-            {showType === 'solid' && (
-              <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                <Field label="Palette">
-                  <SearchableSelect value={palValue(form.palette)} allowEmpty={false} onChange={(v) => patchForm({ palette: Number(v) })} options={PAL_OPTS} />
-                </Field>
-                <Field label="LED mask">
-                  <SearchableSelect
-                    value={form.mask}
-                    allowEmpty={false}
-                    onChange={(v) => patchForm({ mask: v as LedMaskId })}
-                    options={LED_MASKS.map((m) => ({ value: m.id, label: m.label, searchText: m.label }))}
-                  />
-                </Field>
-              </SimpleGrid>
-            )}
-
-            {showType === 'dual' && (
-              <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                <Field label="Center">
-                  <SearchableSelect value={palValue(form.dualCenter)} allowEmpty={false} onChange={(v) => patchForm({ dualCenter: Number(v) })} options={PAL_OPTS} />
-                </Field>
-                <Field label="Ring">
-                  <SearchableSelect value={palValue(form.dualRing)} allowEmpty={false} onChange={(v) => patchForm({ dualRing: Number(v) })} options={PAL_OPTS} />
-                </Field>
-              </SimpleGrid>
-            )}
-
-            {showType === 'five' && (
-              <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                {([
-                  ['c', 'Center'],
-                  ['tr', 'Top right'],
-                  ['br', 'Bottom right'],
-                  ['bl', 'Bottom left'],
-                  ['tl', 'Top left'],
-                ] as const).map(([key, label]) => (
-                  <Field key={key} label={label}>
-                    <SearchableSelect
-                      value={palValue(form.five[key])}
-                      allowEmpty={false}
-                      onChange={(v) => patchForm({ five: { ...form.five, [key]: Number(v) } })}
-                      options={PAL_OPTS}
-                    />
-                  </Field>
-                ))}
-              </SimpleGrid>
-            )}
-
-            {(showType === 'rgb' || showType === 'breathe') && (
-              <RgbFields label="RGB" value={form.rgb} onChange={(rgb) => patchForm({ rgb })} allowFlicker={showType === 'rgb'} />
-            )}
-
-            {showType === 'fiveRgb' && (
-              <Stack gap="sm">
-                {([
-                  ['c', 'Center'],
-                  ['tr', 'Top right'],
-                  ['br', 'Bottom right'],
-                  ['bl', 'Bottom left'],
-                  ['tl', 'Top left'],
-                ] as const).map(([key, label]) => (
-                  <RgbFields
-                    key={key}
-                    label={label}
-                    value={form.fiveRgb[key]}
-                    onChange={(rgb) => patchForm({ fiveRgb: { ...form.fiveRgb, [key]: rgb } })}
-                  />
-                ))}
+            <Text size="xs" c="dimmed" mb="sm">
+              Effects run in order inside one program. If the combined program is longer than the packet budget, the builder splits it across packets.
+            </Text>
+            {steps.map((step, index) => (
+              <Stack key={step.id} gap="sm" p="sm" mb="sm" style={{ border: '1px solid var(--border)', borderRadius: 6 }}>
+                <Group justify="space-between">
+                  <Text size="sm" fw={600}>Effect {index + 1}</Text>
+                  <Group gap={4}>
+                    <Button size="compact-xs" variant="default" disabled={index === 0} onClick={() => {
+                      const next = [...steps];
+                      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                      setSteps(next);
+                    }}>Up</Button>
+                    <Button size="compact-xs" variant="default" disabled={index === steps.length - 1} onClick={() => {
+                      const next = [...steps];
+                      [next[index + 1], next[index]] = [next[index], next[index + 1]];
+                      setSteps(next);
+                    }}>Down</Button>
+                    <Button size="compact-xs" variant="subtle" color="red" disabled={steps.length === 1} onClick={() => setSteps(steps.filter((s) => s.id !== step.id))}>
+                      Remove
+                    </Button>
+                  </Group>
+                </Group>
+                <WandLabShowEffectFields
+                  form={step}
+                  customHex={step.customHex}
+                  onChange={(patch) => patchStep(step.id, patch)}
+                  onCustomHex={(hex) => patchStep(step.id, { customHex: hex, customProgram: parseHexToBytes(hex) })}
+                />
               </Stack>
-            )}
-
-            {showType === 'builtin' && (
-              <Field label="Built-in">
-                <SearchableSelect
-                  value={String(form.builtinId)}
-                  allowEmpty={false}
-                  onChange={(v) => patchForm({ builtinId: Number(v) })}
-                  options={BUILTIN_EFFECTS.map((e) => ({ value: String(e.id), label: e.label, searchText: e.label }))}
-                />
-              </Field>
-            )}
-
-            {(showType === 'breathe' || showType === 'crossfade' || showType === 'spin') && (
-              <Field label="Cycle (0.2 s steps)">
-                <TextInput
-                  type="number"
-                  min={1}
-                  max={255}
-                  value={form.periodSteps}
-                  onChange={(e) => patchForm({ periodSteps: Math.max(1, Math.min(255, parseInt(e.target.value, 10) || 1)) })}
-                />
-              </Field>
-            )}
-
-            {showType === 'crossfade' && (
-              <>
-                <RgbFields label="Color A" value={form.fadeA} onChange={(fadeA) => patchForm({ fadeA })} />
-                <RgbFields label="Color B" value={form.fadeB} onChange={(fadeB) => patchForm({ fadeB })} />
-              </>
-            )}
-
-            {showType === 'spin' && (
-              <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                <Field label="Gradient">
-                  <SearchableSelect
-                    value={String(form.gradientId)}
-                    allowEmpty={false}
-                    onChange={(v) => patchForm({ gradientId: Number(v) })}
-                    options={GRADIENTS.map((g) => ({ value: String(g.id), label: g.label, searchText: g.label }))}
-                  />
-                </Field>
-                <Field label="Direction">
-                  <SearchableSelect
-                    value={String(form.spinDir)}
-                    allowEmpty={false}
-                    onChange={(v) => patchForm({ spinDir: Number(v) as 0x20 | 0x60 })}
-                    options={[
-                      { value: '32', label: '20 — counter-clockwise', searchText: 'ccw' },
-                      { value: '96', label: '60 — clockwise', searchText: 'cw' },
-                    ]}
-                  />
-                </Field>
-              </SimpleGrid>
-            )}
-
-            {showType === 'twinkle' && (
-              <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                <Field label="Chance">
-                  <TextInput type="number" min={0} max={255} value={form.twinkleChance} onChange={(e) => patchForm({ twinkleChance: parseInt(e.target.value, 10) || 0 })} />
-                </Field>
-                <Field label="Fade speed">
-                  <TextInput type="number" min={0} max={255} value={form.twinkleFade} onChange={(e) => patchForm({ twinkleFade: parseInt(e.target.value, 10) || 0 })} />
-                </Field>
-              </SimpleGrid>
-            )}
-
-            {showType === 'blink' && (
-              <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                <Field label="Color A">
-                  <SearchableSelect value={palValue(form.blinkA)} allowEmpty={false} onChange={(v) => patchForm({ blinkA: Number(v) })} options={PAL_OPTS} />
-                </Field>
-                <Field label="Color B">
-                  <SearchableSelect value={palValue(form.blinkB)} allowEmpty={false} onChange={(v) => patchForm({ blinkB: Number(v) })} options={PAL_OPTS} />
-                </Field>
-              </SimpleGrid>
-            )}
-
-            {showType === 'custom' && (
-              <Field label="Program hex">
-                <TextInput value={customHex} onChange={(e) => { setCustomHex(e.target.value); setRecipeId(''); }} placeholder="0E F5" />
-              </Field>
-            )}
-
-            {showType !== 'stop' && showType !== 'fiveRgb' && (
-              <Field label="Vibration">
-                <SearchableSelect
-                  value={vibe}
-                  allowEmpty
-                  onChange={setVibe}
-                  placeholder="None"
-                  options={VIBRATION_PATTERNS.map((p) => ({ value: String(p.id), label: p.label, searchText: p.label }))}
-                />
-              </Field>
-            )}
+            ))}
+            <Button size="xs" variant="default" onClick={() => setSteps([...steps, makeShowStep({ showType: 'solid' })])}>
+              Add effect
+            </Button>
           </Accordion.Panel>
         </Accordion.Item>
 
@@ -686,19 +614,22 @@ export function WandLabShowBuilderTab({
       </Accordion>
 
       <Stack gap={4}>
-        <Text size="xs" ff="monospace" style={{ wordBreak: 'break-all' }}>{fullHex}</Text>
-        <Text size="xs" c={budget.overProgram || budget.overMfr ? 'red' : 'dimmed'}>
-          Program {budget.programLen}/{budget.programLimit} bytes
-          {` · manufacturer ${budget.mfrLen}/${budget.mfrLimitFlags} with Flags`}
-          {` · close-enough WLED: ${wled}`}
-        </Text>
+        <Text size="xs" ff="monospace" style={{ wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>{fullHex}</Text>
+        {budgets.map((b, i) => (
+          <Text key={i} size="xs" c={b.overProgram || b.overMfr ? 'red' : 'dimmed'}>
+            {budgets.length > 1 ? `${programs[i]?.[0] === 0x28 ? 'Setup' : `Packet ${i + 1}`} · ` : ''}
+            Program {b.programLen}/{b.programLimit} bytes
+            {` · manufacturer ${b.mfrLen}/${b.mfrLimitFlags} with Flags`}
+            {i === budgets.length - 1 ? ` · close-enough WLED: ${wled}` : ''}
+          </Text>
+        ))}
       </Stack>
 
       <Group gap="xs" wrap="wrap">
         <Button variant="default" onClick={() => onLoadBytes(payload, `show:${showType}`)} style={{ flex: '1 1 140px' }}>
           Load into editor
         </Button>
-        <Button onClick={() => sendPayload(payload)} loading={sending} style={{ flex: '1 1 140px' }}>
+        <Button onClick={() => sendShowPackets()} loading={sending} style={{ flex: '1 1 140px' }}>
           Send (/send)
         </Button>
         <Button variant="light" onClick={sendShowBurst} style={{ flex: '1 1 140px' }}>

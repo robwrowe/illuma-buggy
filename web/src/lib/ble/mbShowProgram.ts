@@ -2,6 +2,7 @@
  * MagicBand+ show-program builders from the remote advertisements findings.
  * Payloads omit the 8301 company ID (WandSimulator /send prepends it).
  */
+import { comparePaletteRainbow } from './mbConstants';
 
 export const MARKERS = [0xe0, 0xe1, 0xe2, 0xe3] as const;
 
@@ -11,6 +12,7 @@ export const FRAME_MS = [50, 100, 250, 500] as const;
 
 export const LED_MASKS = [
   { id: 'all', label: 'All LEDs', bits: 0xe0 },
+  { id: 'slot0', label: 'Color slot 0 (all LEDs)', bits: 0x00 },
   { id: 'tr', label: 'Top right only', bits: 0x20 },
   { id: 'br', label: 'Bottom right only', bits: 0x40 },
   { id: 'bl', label: 'Bottom left only', bits: 0x60 },
@@ -31,7 +33,9 @@ export type CcMode = (typeof CC_MODES)[number]['id'];
 export const SHOW_TYPES = [
   { id: 'solid', label: 'Solid palette (0E)' },
   { id: 'dual', label: 'Dual center + ring (0F ×2)' },
-  { id: 'five', label: 'Five palette (0F ×5)' },
+  { id: 'five', label: 'Palette LEDs (0F ×1–5)' },
+  { id: 'chase', label: 'Chase / rotate picture (30)' },
+  { id: 'ramp', label: 'Fade / circle ramp (58 F4 48 82)' },
   { id: 'rgb', label: 'Exact RGB (D2 55)' },
   { id: 'fiveRgb', label: 'Five RGB (77 DE 55)' },
   { id: 'builtin', label: 'Built-in (48)' },
@@ -45,6 +49,27 @@ export const SHOW_TYPES = [
 ] as const;
 
 export type ShowTypeId = (typeof SHOW_TYPES)[number]['id'];
+
+export type ColorMode = 'palette' | 'rgb';
+
+export const COLOR_MODES = [
+  { id: 'palette', label: 'Internal palette' },
+  { id: 'rgb', label: 'Exact RGB' },
+] as const;
+
+export function defaultColorMode(showType: ShowTypeId): ColorMode {
+  if (showType === 'rgb' || showType === 'fiveRgb' || showType === 'breathe' || showType === 'crossfade') {
+    return 'rgb';
+  }
+  return 'palette';
+}
+
+export function showTypeHasColorMode(showType: ShowTypeId, builtinId = 0) {
+  if (['solid', 'dual', 'five', 'rgb', 'fiveRgb', 'breathe', 'crossfade', 'blink', 'twinkle'].includes(showType)) {
+    return true;
+  }
+  return showType === 'builtin' && [0x82, 0x8b, 0x8d, 0x8f, 0x94, 0x95, 0xa5, 0xab, 0xae].includes(builtinId & 0xff);
+}
 
 export const TARGET_MODES = [
   { id: 'everyone', label: 'Everyone' },
@@ -76,6 +101,7 @@ export const V1_PRESETS = [
   v1Preset('0F', '(50 ms × 15)'),
   v1Preset('41', '(100 ms × 1)'),
   v1Preset('47', '(100 ms × 7)'),
+  v1Preset('48', '(100 ms × 8)'),
   v1Preset('4F', '(100 ms × 15)'),
   v1Preset('81', '(250 ms × 1)'),
   v1Preset('C1', '(500 ms × 1)'),
@@ -99,6 +125,16 @@ export const BUILTIN_EFFECTS = [
   { id: 0x92, label: '92 — white flashes' },
   { id: 0x88, label: '88 — gradient flash' },
   { id: 0xae, label: 'AE — twinkle' },
+  { id: 0x82, label: '82 — configurable LED ramps' },
+  { id: 0x8b, label: '8B — center/ring pulse' },
+  { id: 0x8d, label: '8D — center/ring cross-fade' },
+  { id: 0x8f, label: '8F — two-color sparkle' },
+  { id: 0x94, label: '94 — heartbeat / pulse' },
+  { id: 0x95, label: '95 — white dimming' },
+  { id: 0x96, label: '96 — gradient LED chase' },
+  { id: 0x97, label: '97 — rainbow cycle' },
+  { id: 0xa5, label: 'A5 — red/white alternate' },
+  { id: 0xab, label: 'AB — ring shimmer' },
 ] as const;
 
 export const GRADIENTS = [
@@ -170,10 +206,17 @@ export const MB_FIRMWARE_PALETTE = [
 ] as const;
 
 export function firmwarePaletteOptions() {
-  return MB_FIRMWARE_PALETTE.map((p) => {
-    const label = `${p.idx.toString(16).toUpperCase().padStart(2, '0')} — ${p.name}`;
-    return { value: String(p.idx), label, searchText: label };
-  });
+  return [...MB_FIRMWARE_PALETTE]
+    .sort((a, b) => comparePaletteRainbow(
+      a.hex,
+      b.hex,
+      a.idx === 0x1f ? 1 : 0,
+      b.idx === 0x1f ? 1 : 0,
+    ) || a.idx - b.idx)
+    .map((p) => {
+      const label = `${p.idx.toString(16).toUpperCase().padStart(2, '0')} — ${p.name}`;
+      return { value: String(p.idx), label, searchText: label };
+    });
 }
 
 export function clampByte(n: number) {
@@ -236,9 +279,9 @@ export function vibrationByte(pattern = 0) {
   return (0xb0 | (pattern & 0x0f)) & 0xff;
 }
 
-export function fiveColorCountByte(count: 2 | 5, centerPal: number) {
-  const top = count === 5 ? 0xa0 : 0x40;
-  return (top | (centerPal & 0x1f)) & 0xff;
+export function fiveColorCountByte(count: number, centerPal: number) {
+  const n = Math.max(1, Math.min(5, count | 0));
+  return (((n & 0x07) << 5) | (centerPal & 0x1f)) & 0xff;
 }
 
 export function parseHexBytes(raw: string, expectedLen?: number) {
@@ -341,27 +384,56 @@ export interface Rgb7 {
   g: number;
   b: number;
   flicker?: boolean;
+  flickerG?: boolean;
+  flickerB?: boolean;
 }
 
 export interface ShowBuildInput {
   showType: ShowTypeId;
+  colorMode?: ColorMode;
   palette: number;
   mask: LedMaskId;
   dualCenter: number;
   dualRing: number;
   five: { c: number; tr: number; br: number; bl: number; tl: number };
+  fiveCount: 1 | 2 | 3 | 4 | 5;
+  fiveHighBits: boolean;
+  chaseDir: 0x30 | 0x31;
+  chaseStepTime: number | null;
+  chaseBrightness: 'full' | 'breathe' | 'hold';
+  chaseOscMode: number;
+  chaseOscPeriod: number;
+  chaseOscMin: number;
+  rampColors: number[];
+  rampTail: number[];
+  rampRotate: boolean;
   rgb: Rgb7;
   fiveRgb: { c: Rgb7; tr: Rgb7; br: Rgb7; bl: Rgb7; tl: Rgb7 };
   builtinId: number;
+  builtinColorA: number;
+  builtinColorB: number;
+  builtinGradient: number;
   periodSteps: number;
   fadeA: Rgb7;
   fadeB: Rgb7;
   gradientId: number;
   spinDir: 0x20 | 0x60;
+  spinColorA: Rgb7;
+  spinColorB: Rgb7;
+  twinkleColor: number;
+  twinkleAltColor: number;
+  twinkleAlternate: boolean;
   twinkleChance: number;
   twinkleFade: number;
   blinkA: number;
   blinkB: number;
+  blinkRgbA: Rgb7;
+  blinkRgbB: Rgb7;
+  twinkleRgb: Rgb7;
+  builtinRgbA: Rgb7;
+  builtinRgbB: Rgb7;
+  fadePalA: number;
+  fadePalB: number;
   customProgram: number[];
   vibration: number | null;
   partyProgramPrefix: boolean;
@@ -375,6 +447,17 @@ export const DEFAULT_SHOW_INPUT: ShowBuildInput = {
   dualCenter: 0x15,
   dualRing: 0x04,
   five: { c: 0x15, tr: 0x19, br: 0x04, bl: 0x12, tl: 0x1c },
+  fiveCount: 5,
+  fiveHighBits: false,
+  chaseDir: 0x30,
+  chaseStepTime: 0x7f,
+  chaseBrightness: 'full',
+  chaseOscMode: 0x00,
+  chaseOscPeriod: 0x13,
+  chaseOscMin: 0x40,
+  rampColors: [0x51, 0x5d],
+  rampTail: [0xd0, 0x65, 0x00, 0xd1, 0x46, 0x57, 0xff],
+  rampRotate: true,
   rgb: { r: 0x7f, g: 0x28, b: 0x00 },
   fiveRgb: {
     c: { r: 0x7f, g: 0x7f, b: 0x7f },
@@ -384,15 +467,30 @@ export const DEFAULT_SHOW_INPUT: ShowBuildInput = {
     tl: { r: 0x7f, g: 0x7f, b: 0x00 },
   },
   builtinId: 0x90,
+  builtinColorA: 0x15,
+  builtinColorB: 0x04,
+  builtinGradient: 0x80,
   periodSteps: 0x0f,
   fadeA: { r: 0x00, g: 0x6f, b: 0x66 },
   fadeB: { r: 0x7f, g: 0x00, b: 0x40 },
   gradientId: 0x88,
   spinDir: 0x20,
+  spinColorA: { r: 0xff, g: 0x00, b: 0x00 },
+  spinColorB: { r: 0x00, g: 0x00, b: 0xff },
+  twinkleColor: 0x1b,
+  twinkleAltColor: 0x00,
+  twinkleAlternate: false,
   twinkleChance: 0x19,
   twinkleFade: 0x02,
   blinkA: 0x15,
   blinkB: 0x04,
+  blinkRgbA: { r: 0x7f, g: 0x00, b: 0x00 },
+  blinkRgbB: { r: 0x00, g: 0x00, b: 0x7f },
+  twinkleRgb: { r: 0x7f, g: 0x7f, b: 0x7f },
+  builtinRgbA: { r: 0x7f, g: 0x00, b: 0x00 },
+  builtinRgbB: { r: 0x00, g: 0x00, b: 0x7f },
+  fadePalA: 0x18,
+  fadePalB: 0x0d,
   customProgram: [],
   vibration: null,
   partyProgramPrefix: false,
@@ -400,51 +498,200 @@ export const DEFAULT_SHOW_INPUT: ShowBuildInput = {
 };
 
 function rgbBytes(c: Rgb7) {
-  if (c.flicker) return [0xf6, clamp7(c.g), clamp7(c.b)];
-  return [clamp7(c.r), clamp7(c.g), clamp7(c.b)];
+  return [
+    c.flicker ? 0xf6 : clamp7(c.r),
+    c.flickerG ? 0xf6 : clamp7(c.g),
+    c.flickerB ? 0xf6 : clamp7(c.b),
+  ];
 }
 
 function maskBits(mask: LedMaskId) {
   return LED_MASKS.find((m) => m.id === mask)?.bits ?? 0xe0;
 }
 
+function paletteSlots(center: number, rest: number[]) {
+  return [0x0f, fiveColorCountByte(1 + rest.length, center), ...rest.map((pal) => pal & 0x1f)];
+}
+
+function twinkleColorBytes(input: ShowBuildInput) {
+  const a = input.twinkleColor & 0x1f;
+  const b = input.twinkleAltColor & 0x1f;
+  if (!input.twinkleAlternate) {
+    // Hardware recipe repeats A0|palette on every slot.
+    const slot = (0xa0 | a) & 0xff;
+    return [0x0f, slot, slot, slot, slot, slot];
+  }
+  return paletteSlots(a, [b, a, b, a]);
+}
+
+function clamp8(n: number) {
+  return Math.max(0, Math.min(255, n | 0)) & 0xff;
+}
+
+function rgb8(c: Rgb7) {
+  return [clamp8(c.r), clamp8(c.g), clamp8(c.b)];
+}
+
+function customGradientBytes(input: ShowBuildInput) {
+  return [0x28, 0x06, ...rgb8(input.spinColorA), ...rgb8(input.spinColorB)];
+}
+
+export function usesCustomGradient(input: ShowBuildInput) {
+  if (input.showType === 'spin') return (input.gradientId & 0xff) === 0x7f;
+  return input.showType === 'builtin'
+    && builtinNeedsGradient(input.builtinId)
+    && (input.builtinGradient & 0xff) === 0x7f;
+}
+
+export function resolveColorMode(input: ShowBuildInput): ColorMode {
+  if (input.colorMode === 'palette' || input.colorMode === 'rgb') return input.colorMode;
+  return defaultColorMode(input.showType);
+}
+
+function paletteToRgb7(idx: number): Rgb7 {
+  const hex = MB_FIRMWARE_PALETTE.find((p) => p.idx === (idx & 0x1f))?.hex || '#000000';
+  const n = parseInt(hex.slice(1), 16);
+  return {
+    r: Math.round(((n >> 16) & 0xff) / 2),
+    g: Math.round(((n >> 8) & 0xff) / 2),
+    b: Math.round((n & 0xff) / 2),
+  };
+}
+
+function solidColorBytes(input: ShowBuildInput) {
+  if (resolveColorMode(input) === 'rgb') return [0xd2, 0x55, ...rgbBytes(input.rgb)];
+  return [0x0e, paletteColorByte(input.palette, maskBits(input.mask))];
+}
+
+function fivePaletteBytes(input: ShowBuildInput) {
+  const count = Math.max(1, Math.min(5, input.fiveCount || 5));
+  const rest = [input.five.tr, input.five.br, input.five.bl, input.five.tl]
+    .slice(0, count - 1)
+    .map((pal) => (input.fiveHighBits ? 0xa0 : 0) | (pal & 0x1f));
+  return [0x0f, fiveColorCountByte(count, input.five.c), ...rest];
+}
+
+function fiveRgbBytes(input: ShowBuildInput) {
+  const order = [input.fiveRgb.c, input.fiveRgb.tr, input.fiveRgb.br, input.fiveRgb.bl, input.fiveRgb.tl];
+  return [0x77, 0xde, 0x55, ...order.flatMap(rgbBytes)];
+}
+
+export function builtinNeedsColors(id: number) {
+  return [0x82, 0x8b, 0x8d, 0x8f, 0x94, 0x95, 0xa5, 0xab, 0xae].includes(id & 0xff);
+}
+
+export function builtinNeedsGradient(id: number) {
+  return [0x88, 0x96, 0x97].includes(id & 0xff);
+}
+
+function builtinColorSetup(input: ShowBuildInput) {
+  const id = input.builtinId & 0xff;
+  const rgb = resolveColorMode(input) === 'rgb';
+  if (id === 0x95 || id === 0xab || id === 0xae) {
+    if (id === 0xae) {
+      return rgb ? [0xd2, 0x55, ...rgbBytes(input.twinkleRgb)] : twinkleColorBytes(input);
+    }
+    if (rgb) return [0xd2, 0x55, ...rgbBytes(input.builtinRgbA)];
+    if (id === 0xab) return [0x0e, paletteColorByte(input.builtinColorA)];
+    return paletteSlots(input.builtinColorA, [input.builtinColorA]);
+  }
+  if (rgb) return [0xd5, 0x55, ...rgbBytes(input.builtinRgbA), ...rgbBytes(input.builtinRgbB)];
+  return paletteSlots(input.builtinColorA, [input.builtinColorB]);
+}
+
+function buildBuiltinProgram(input: ShowBuildInput, vib: number[]) {
+  const id = input.builtinId & 0xff;
+  const setup = builtinNeedsColors(id) ? builtinColorSetup(input) : [];
+  if (id === 0x82) return [...setup, 0x58, 0xf4, 0x48, 0x82, 0xd1, 0x46, 0x06, 0x07, 0xd0, 0x65, 0x36, ...vib];
+  if (id === 0x8b) return [...setup, 0x5a, 0x94, 0x07, 0x40, 0x48, 0x8b, ...vib];
+  if (id === 0x8d) return [...setup, 0x58, 0x0f, 0x48, 0x8d, 0xd2, 0x46, 0x02, 0x0f, 0x55, ...vib];
+  if (id === 0x8f) return [...setup, 0x48, 0x8f, 0xd1, 0x41, 0x2a, 0xc8, 0xd1, 0x46, 0x07, 0x01];
+  if (id === 0x94) return [...setup, 0x5b, 0xf0, 0x31, 0x34, 0x37, 0x48, 0x94, 0xd1, 0x3d, 0x05, 0x07, ...vib];
+  if (id === 0x95) return [...setup, 0x5b, 0xf0, 0x00, 0xfc, 0x37, 0x48, 0x95];
+  if (id === 0xa5) return [...setup, 0x48, 0xa5, 0xd1, 0x65, 0x40, 0x03, ...vib];
+  if (id === 0xab) return [...setup, 0x7a, 0xec, 0x5c, 0x02, 0x28, 0x14, 0x28, 0x14, 0x48, 0xab, ...vib];
+  if (id === 0xae) {
+    return [
+      ...setup,
+      0x59,
+      input.twinkleChance & 0xff,
+      input.twinkleFade & 0xff,
+      0x48,
+      0xae,
+      ...(input.vibration == null ? [0xb0] : vib),
+    ];
+  }
+  const gradient = input.builtinGradient & 0xff;
+  if (id === 0x88) return [0xd0, 0x0e, gradient, 0xd0, 0x4e, 0x1a, 0x48, 0x88, ...vib];
+  if (id === 0x96) return [0x48, 0x96, 0xd0, 0x0e, gradient, 0xd1, 0x46, 0x06, 0x37, 0x30, 0xd0, 0x4e, 0x25, ...vib];
+  if (id === 0x97) return [0x48, 0x97, 0xd0, 0x0e, gradient, 0xd1, 0x46, 0x05, 0x20, 0x30, 0xd0, 0x4e, 0x00, ...vib];
+  return [0x48, id, ...vib];
+}
+
 export function buildShowProgram(input: ShowBuildInput): number[] {
   const vib = input.vibration == null ? [] : [vibrationByte(input.vibration)];
   let program: number[] = [];
+  const colorMode = resolveColorMode(input);
   switch (input.showType) {
     case 'solid':
-      program = [0x0e, paletteColorByte(input.palette, maskBits(input.mask)), ...vib];
+    case 'rgb':
+      program = [...solidColorBytes(input), ...vib];
       break;
     case 'dual':
-      program = [0x0f, fiveColorCountByte(2, input.dualCenter), input.dualRing & 0x1f, ...vib];
+      program = colorMode === 'rgb'
+        ? [0xd5, 0x55, ...rgbBytes(input.fadeA), ...rgbBytes(input.fadeB), ...vib]
+        : [0x0f, fiveColorCountByte(2, input.dualCenter), input.dualRing & 0x1f, ...vib];
       break;
     case 'five':
+    case 'fiveRgb':
+      program = colorMode === 'rgb'
+        ? fiveRgbBytes(input)
+        : [...fivePaletteBytes(input), ...vib];
+      break;
+    case 'chase':
       program = [
-        0x0f,
-        fiveColorCountByte(5, input.five.c),
-        input.five.tr & 0x1f,
-        input.five.br & 0x1f,
-        input.five.bl & 0x1f,
-        input.five.tl & 0x1f,
+        ...fivePaletteBytes({ ...input, fiveCount: Math.max(2, Math.min(5, input.fiveCount || 5)) as 1 | 2 | 3 | 4 | 5 }),
+        input.chaseDir === 0x31 ? 0x31 : 0x30,
+        ...(input.chaseStepTime == null ? [] : [0x7b, input.chaseStepTime & 0xff]),
+        ...(input.chaseBrightness === 'full' ? [] : [0xd0, 0x37, 0xf4]),
+        ...(input.chaseBrightness === 'hold'
+          ? [0xd2, 0x46, input.chaseOscMode & 0xff, input.chaseOscPeriod & 0xff, input.chaseOscMin & 0xff]
+          : []),
         ...vib,
       ];
       break;
-    case 'rgb':
-      program = [0xd2, 0x55, ...rgbBytes(input.rgb), ...vib];
-      break;
-    case 'fiveRgb': {
-      const order = [input.fiveRgb.c, input.fiveRgb.tr, input.fiveRgb.br, input.fiveRgb.bl, input.fiveRgb.tl];
-      program = [0x77, 0xde, 0x55, ...order.flatMap(rgbBytes)];
+    case 'ramp': {
+      const count = Math.max(1, Math.min(5, input.fiveCount || input.rampColors.length || 2));
+      const colors = (input.rampColors?.length === count
+        ? input.rampColors
+        : fivePaletteBytes({ ...input, fiveCount: count as 1 | 2 | 3 | 4 | 5 }).slice(1)
+      ).map((b) => b & 0xff);
+      program = [
+        0x0f,
+        ...colors,
+        0x58,
+        0xf4,
+        0x48,
+        0x82,
+        ...(input.rampTail || []).map((b) => b & 0xff),
+        ...(input.rampRotate
+          ? [
+            input.chaseDir === 0x31 ? 0x31 : 0x30,
+            ...(input.chaseStepTime == null ? [] : [0x7b, input.chaseStepTime & 0xff]),
+          ]
+          : []),
+        ...vib,
+      ];
       break;
     }
     case 'builtin':
-      program = [0x48, input.builtinId & 0xff, ...vib];
+      program = buildBuiltinProgram(input, vib);
       break;
     case 'breathe':
       program = [
-        0xd2,
-        0x55,
-        ...rgbBytes(input.rgb),
+        ...(colorMode === 'palette'
+          ? [0x0e, paletteColorByte(input.palette)]
+          : [0xd2, 0x55, ...rgbBytes(input.rgb)]),
         0xd0,
         0x47,
         input.periodSteps & 0xff,
@@ -454,12 +701,14 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
         ...vib,
       ];
       break;
-    case 'crossfade':
+    case 'crossfade': {
+      const a = colorMode === 'palette' ? paletteToRgb7(input.fadePalA) : input.fadeA;
+      const b = colorMode === 'palette' ? paletteToRgb7(input.fadePalB) : input.fadeB;
       program = [
         0xd5,
         0x55,
-        ...rgbBytes(input.fadeA),
-        ...rgbBytes(input.fadeB),
+        ...rgbBytes(a),
+        ...rgbBytes(b),
         0xd0,
         0x47,
         input.periodSteps & 0xff,
@@ -473,6 +722,7 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
         ...vib,
       ];
       break;
+    }
     case 'spin':
       program = [
         0xd0,
@@ -494,12 +744,7 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
       break;
     case 'twinkle':
       program = [
-        0x0f,
-        0xbb,
-        0xbb,
-        0xbb,
-        0xbb,
-        0xbb,
+        ...(colorMode === 'rgb' ? [0xd2, 0x55, ...rgbBytes(input.twinkleRgb)] : twinkleColorBytes(input)),
         0x59,
         input.twinkleChance & 0xff,
         input.twinkleFade & 0xff,
@@ -509,18 +754,29 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
       ];
       break;
     case 'blink':
-      program = [
-        0xa0,
-        0x0e,
-        paletteColorByte(input.blinkA),
-        0xf3,
-        0x0e,
-        paletteColorByte(input.blinkB),
-        0xf3,
-        0x45,
-        0x02,
-        ...vib,
-      ];
+      program = colorMode === 'rgb'
+        ? [
+          0xa0,
+          0xd2, 0x55, ...rgbBytes(input.blinkRgbA),
+          0xf3,
+          0xd2, 0x55, ...rgbBytes(input.blinkRgbB),
+          0xf3,
+          0x45,
+          0x02,
+          ...vib,
+        ]
+        : [
+          0xa0,
+          0x0e,
+          paletteColorByte(input.blinkA),
+          0xf3,
+          0x0e,
+          paletteColorByte(input.blinkB),
+          0xf3,
+          0x45,
+          0x02,
+          ...vib,
+        ];
       break;
     case 'stop':
       program = [0x0e, 0xfd];
@@ -536,6 +792,81 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
     if (party.length === 4) program = [0x32, ...party, ...program];
   }
   return program;
+}
+
+export function buildShowPrograms(input: ShowBuildInput): number[][] {
+  const show = buildShowProgram(input);
+  if (!usesCustomGradient(input)) return [show];
+  return [customGradientBytes(input), show];
+}
+
+export function showStepInput(
+  step: Partial<ShowBuildInput> | null | undefined,
+  extras: Partial<ShowBuildInput> = {},
+): ShowBuildInput {
+  const showType = SHOW_TYPES.some((t) => t.id === step?.showType) ? step!.showType! : 'solid';
+  return {
+    ...DEFAULT_SHOW_INPUT,
+    ...step,
+    ...extras,
+    showType,
+    colorMode: step?.colorMode || extras.colorMode || defaultColorMode(showType),
+  };
+}
+
+function sameGradientSetup(a: ShowBuildInput, b: ShowBuildInput) {
+  return usesCustomGradient(a)
+    && usesCustomGradient(b)
+    && a.spinColorA.r === b.spinColorA.r
+    && a.spinColorA.g === b.spinColorA.g
+    && a.spinColorA.b === b.spinColorA.b
+    && a.spinColorB.r === b.spinColorB.r
+    && a.spinColorB.g === b.spinColorB.g
+    && a.spinColorB.b === b.spinColorB.b;
+}
+
+/** Concatenate effect steps into as few E9 programs as the packet budget allows. */
+export function buildShowProgramsFromSteps(
+  steps: Array<Partial<ShowBuildInput>>,
+  opts: {
+    programLimit?: number;
+    partyProgramPrefix?: boolean;
+    partyHex?: string;
+  } = {},
+): number[][] {
+  const limit = Math.max(1, opts.programLimit ?? 18);
+  const inputs = (steps.length ? steps : [DEFAULT_SHOW_INPUT]).map((step) => showStepInput(step, {
+    partyProgramPrefix: false,
+    partyHex: opts.partyHex || step.partyHex || '',
+  }));
+  const programs: number[][] = [];
+  let current: number[] = [];
+  let lastGradient: ShowBuildInput | null = null;
+  let partyUsed = false;
+
+  const flush = () => {
+    if (!current.length) return;
+    programs.push(current);
+    current = [];
+  };
+
+  for (const input of inputs) {
+    if (usesCustomGradient(input) && !(lastGradient && sameGradientSetup(lastGradient, input))) {
+      flush();
+      programs.push(customGradientBytes(input));
+      lastGradient = input;
+    }
+    let bytes = buildShowProgram(input);
+    if (opts.partyProgramPrefix && !partyUsed) {
+      const party = partyIdBytes(opts.partyHex || input.partyHex);
+      if (party.length === 4) bytes = [0x32, ...party, ...bytes];
+      partyUsed = true;
+    }
+    if (current.length && current.length + bytes.length > limit) flush();
+    current.push(...bytes);
+  }
+  flush();
+  return programs.length ? programs : [[]];
 }
 
 export interface TargetBuildInput {
@@ -593,7 +924,7 @@ export function packetBudget(payload: number[], programLen: number, hasCc: boole
 }
 
 export function closeEnoughWled(showType: ShowTypeId, program: number[]) {
-  if (program.includes(0xf6) || (showType === 'rgb' && program[2] === 0xf6)) return 'Flicker';
+  if (program.includes(0xf6)) return 'Flicker';
   switch (showType) {
     case 'solid':
     case 'dual':
@@ -601,18 +932,26 @@ export function closeEnoughWled(showType: ShowTypeId, program: number[]) {
     case 'rgb':
     case 'fiveRgb':
       return 'Solid';
-    case 'builtin':
-      if (program[1] === 0x90) return 'Chase';
-      if (program[1] === 0xae) return 'Twinkle';
-      if (program[1] === 0x88) return 'Colorloop';
-      if (program[1] === 0x92) return 'Strobe';
+    case 'builtin': {
+      const at = program.indexOf(0x48);
+      const id = at >= 0 ? program[at + 1] : program[1];
+      if (id === 0x90 || id === 0x96) return 'Chase';
+      if (id === 0xae || id === 0x8f || id === 0xab) return 'Twinkle';
+      if (id === 0x88 || id === 0x97) return 'Colorloop';
+      if (id === 0x92) return 'Strobe';
+      if (id === 0x8b || id === 0x94 || id === 0x95) return 'Breathe';
+      if (id === 0x8d) return 'Fade';
       return 'Solid';
+    }
     case 'breathe':
       return 'Breathe';
     case 'crossfade':
       return 'Fade';
+    case 'chase':
     case 'spin':
       return 'Chase';
+    case 'ramp':
+      return program.includes(0x30) || program.includes(0x31) ? 'Chase' : 'Fade';
     case 'twinkle':
       return 'Twinkle';
     case 'blink':
@@ -653,7 +992,7 @@ export const SHOW_RECIPES: ShowRecipe[] = [
     id: 'rgb-orange',
     label: 'Exact RGB (orange)',
     payload: recipePayload('E000E9070009D2557F2800'),
-    form: { showType: 'rgb', rgb: { r: 0x7f, g: 0x28, b: 0x00 }, v0: 0x00, v1: 0x09 },
+    form: { showType: 'rgb', colorMode: 'rgb', rgb: { r: 0x7f, g: 0x28, b: 0x00 }, v0: 0x00, v1: 0x09 },
   },
   {
     id: 'five-palette',
@@ -661,6 +1000,7 @@ export const SHOW_RECIPES: ShowRecipe[] = [
     payload: recipePayload('E000E90800090FB51904121C'),
     form: {
       showType: 'five',
+      fiveCount: 5,
       five: { c: 0x15, tr: 0x19, br: 0x04, bl: 0x12, tl: 0x1c },
       v0: 0x00,
       v1: 0x09,
@@ -670,7 +1010,7 @@ export const SHOW_RECIPES: ShowRecipe[] = [
     id: 'five-rgb',
     label: 'Five exact colors',
     payload: recipePayload('E000E914000F77DE557F7F7F7F0000007F0000007F7F7F00'),
-    form: { showType: 'fiveRgb', v0: 0x00, v1: 0x0f },
+    form: { showType: 'fiveRgb', colorMode: 'rgb', v0: 0x00, v1: 0x0f },
   },
   {
     id: 'blink',
@@ -684,6 +1024,7 @@ export const SHOW_RECIPES: ShowRecipe[] = [
     payload: recipePayload('E000E90D0047D2557F2800D0470FD038F4'),
     form: {
       showType: 'breathe',
+      colorMode: 'rgb',
       rgb: { r: 0x7f, g: 0x28, b: 0x00 },
       periodSteps: 0x0f,
       v0: 0x00,
@@ -694,7 +1035,7 @@ export const SHOW_RECIPES: ShowRecipe[] = [
     id: 'crossfade',
     label: 'Teal/magenta cross-fade',
     payload: recipePayload('E000E9140047D555006F667F0040D0470FD064F4580A48AD'),
-    form: { showType: 'crossfade', periodSteps: 0x0f, v0: 0x00, v1: 0x47 },
+    form: { showType: 'crossfade', colorMode: 'rgb', periodSteps: 0x0f, v0: 0x00, v1: 0x47 },
   },
   {
     id: 'spin-ccw',
@@ -736,10 +1077,52 @@ export const SHOW_RECIPES: ShowRecipe[] = [
     label: 'Red dot rotating around',
     payload: recipePayload('E000E90800470F5504307B7F'),
     form: {
-      showType: 'custom',
-      customProgram: recipePayload('0F5504307B7F'),
+      showType: 'chase',
+      fiveCount: 2,
+      five: { c: 0x15, tr: 0x04, br: 0x04, bl: 0x04, tl: 0x04 },
+      chaseDir: 0x30,
+      chaseStepTime: 0x7f,
+      chaseBrightness: 'full',
       v0: 0x00,
       v1: 0x47,
+    },
+  },
+  {
+    id: 'yellow-outer-circle',
+    label: 'Yellow outer circle, inner blink',
+    payload: recipePayload('E100E914004C0F515D58F44882D06500D14657FF307B00B0'),
+    form: {
+      showType: 'ramp',
+      fiveCount: 2,
+      five: { c: 0x11, tr: 0x1d, br: 0x1d, bl: 0x1d, tl: 0x1d },
+      rampColors: [0x51, 0x5d],
+      rampTail: [0xd0, 0x65, 0x00, 0xd1, 0x46, 0x57, 0xff],
+      rampRotate: true,
+      chaseDir: 0x30,
+      chaseStepTime: 0x00,
+      vibration: 0,
+      v0: 0x00,
+      v1: 0x4c,
+    },
+  },
+  {
+    id: 'luminous-rwb-chase',
+    label: 'Luminous red/white/blue chase, half brightness',
+    payload: recipePayload('E100E91200480FBBB5A4B5A430D037F4D246001340B0'),
+    form: {
+      showType: 'chase',
+      fiveCount: 5,
+      five: { c: 0x1b, tr: 0x15, br: 0x04, bl: 0x15, tl: 0x04 },
+      fiveHighBits: true,
+      chaseDir: 0x30,
+      chaseStepTime: null,
+      chaseBrightness: 'hold',
+      chaseOscMode: 0x00,
+      chaseOscPeriod: 0x13,
+      chaseOscMin: 0x40,
+      vibration: 0,
+      v0: 0x00,
+      v1: 0x48,
     },
   },
   {

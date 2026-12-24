@@ -174,7 +174,7 @@ static size_t buildMbDual(uint8_t* out, uint8_t innerIdx, uint8_t outerIdx,
   out[5] = timing;
   out[6] = 0x0F;
   out[7] = (uint8_t)(0x40 | (innerIdx & 0x1F));
-  out[8] = paletteColorByte(outerIdx);
+  out[8] = (uint8_t)(outerIdx & 0x1F);
   if (vibration) {
     out[9] = mbVibByte(vibration);
     return 10;
@@ -215,10 +215,10 @@ static size_t buildMbFiveWire(uint8_t* out, uint8_t bandTopLeft, uint8_t bandBot
   out[5] = timing;
   out[6] = 0x0F;
   out[7] = (uint8_t)(0xA0 | (bandCenter & 0x1F));
-  out[8] = paletteColorByte(bandTopRight);
-  out[9] = paletteColorByte(bandBottomRight);
-  out[10] = paletteColorByte(bandBottomLeft);
-  out[11] = paletteColorByte(bandTopLeft);
+  out[8] = (uint8_t)(bandTopRight & 0x1F);
+  out[9] = (uint8_t)(bandBottomRight & 0x1F);
+  out[10] = (uint8_t)(bandBottomLeft & 0x1F);
+  out[11] = (uint8_t)(bandTopLeft & 0x1F);
   if (vibration) {
     out[12] = mbVibByte(vibration);
     return 13;

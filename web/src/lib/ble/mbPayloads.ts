@@ -55,7 +55,7 @@ export function buildMbSingle(paletteIdx, mask = 0, timing = 0x09, vibration = 0
 }
 
 export function buildMbDual(innerIdx, outerIdx, timing = 0x09, vibration = 0, marker = 0xE0) {
-  const program = [0x0F, (0x40 | (innerIdx & 0x1F)) & 0xFF, (0xE0 | (outerIdx & 0x1F)) & 0xFF];
+  const program = [0x0F, (0x40 | (innerIdx & 0x1F)) & 0xFF, outerIdx & 0x1F];
   if (vibration) program.push(mbVibByte(vibration));
   return [marker & 0xff, 0x00, 0xE9, 2 + program.length, 0x00, timing & 0xff, ...program];
 }
@@ -69,7 +69,7 @@ export function buildMbRgb(red, green, blue, timing = 0x09, vibration = 0, marke
 
 export function buildMbFive(tl, bl, br, tr, center, timing = 0x09, vibration = 0, patternNibble = null, marker = 0xE0) {
   const slot = (pal) => (patternNibble == null
-    ? ((0xE0 | (pal & 0x1F)) & 0xFF)
+    ? (pal & 0x1F)
     : mbColorByte(pal, patternNibble));
   const program = [
     0x0F,
