@@ -316,6 +316,7 @@ const SEG_OVERRIDE_DEFAULT_SENTINEL = 'd';
 const SEG_OVERRIDE_PROPS = [
   'fx', 'pal', 'sx', 'ix', 'blend',
   'c1', 'c2', 'c3', 'o1', 'o2', 'o3',
+  'rev', 'mi',
 ] as const;
 
 function compactSegmentOverrides(segmentOverrides: unknown): Record<string, unknown> | undefined {

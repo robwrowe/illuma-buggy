@@ -584,6 +584,16 @@ function normalizeSegmentOverridesForPreset(
         n[k] = entry as PresetOverrideEntry;
       }
     });
+    // rev/mi: stored inherits the map; custom must be a real boolean. default is rejected.
+    (['rev', 'mi'] as const).forEach((k) => {
+      const entry = normalizeColorRefEntry(src[k]);
+      if (!entry || entry.mode === 'swatch') return;
+      if (entry.mode === 'custom' && typeof entry.value === 'boolean') {
+        n[k] = { mode: 'custom', value: entry.value };
+      } else if (entry.mode === 'stored') {
+        n[k] = { mode: 'stored' };
+      }
+    });
     if (Array.isArray(src.colors)) {
       n.colors = [0, 1, 2].map((i) => {
         const entry = normalizeColorRefEntry(src.colors![i]);

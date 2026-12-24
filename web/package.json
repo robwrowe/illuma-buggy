@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "lint": "eslint src",
     "test:tail-builder": "tsx scripts/tail-builder-test.mjs",
-    "test:tail-fuzzer": "tsx scripts/tail-fuzzer-test.mjs"
+    "test:tail-fuzzer": "tsx scripts/tail-fuzzer-test.mjs",
+    "test:config-import": "tsx scripts/config-import-test.mjs",
+    "test:seg-flip": "tsx scripts/seg-flip-test.mjs",
+    "test:direct-wled": "tsx scripts/direct-wled-fire-test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

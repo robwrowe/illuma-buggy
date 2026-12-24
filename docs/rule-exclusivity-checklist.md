@@ -37,6 +37,10 @@ or COOLDOWN also applies immediately (after the same quiet gate for same-rule).
 
 Lower priority number = runs first / higher precedence.
 
+Web selective import appends new rules after the current maximum priority
+(`max(existing, -10) + 10`, then `+20`, …) and does not reindex rules already
+in the config. Review order in Rules → priority drawer after an import.
+
 ---
 
 ## Matrix

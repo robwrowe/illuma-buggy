@@ -24,6 +24,7 @@ import {
   segmentDisplayName,
   SEG_OVERRIDE_CUSTOM_BOOL,
   SEG_OVERRIDE_CUSTOM_NUM,
+  SEG_OVERRIDE_FLIP_PROPS,
 } from '../../lib/ble/mbMapping';
 import { BLEND_MODE_SELECT_OPTS } from '../../lib/ble/mbConstants';
 
@@ -32,6 +33,24 @@ const MODE_OPTS = [
   { label: 'Stored', value: 'stored' },
   { label: 'Custom', value: 'custom' },
 ];
+
+const FLIP_OPTS = [
+  { label: 'Inherit', value: 'inherit' },
+  { label: 'On', value: 'on' },
+  { label: 'Off', value: 'off' },
+];
+
+function flipUiValue(entry) {
+  if (entry?.mode === 'custom' && entry.value === true) return 'on';
+  if (entry?.mode === 'custom' && entry.value === false) return 'off';
+  return 'inherit';
+}
+
+function flipEntryFromUi(ui) {
+  if (ui === 'on') return { mode: 'custom', value: true };
+  if (ui === 'off') return { mode: 'custom', value: false };
+  return { mode: 'stored' };
+}
 
 const SOURCE_SCOPE_OPTS = [
   { label: 'Global', value: 'global' },
@@ -370,6 +389,28 @@ function SegmentOverrideRow({
               />
             );
           })}
+          {SEG_OVERRIDE_FLIP_PROPS.map((key) => {
+            const label = key === 'rev' ? 'Reverse' : 'Mirror';
+            const inherited = !!seg?.[key];
+            return (
+              <Stack key={key} gap={4}>
+                <Text size="xs" fw={600} c="dimmed">
+                  {label}
+                </Text>
+                <SegmentedControl
+                  size="xs"
+                  fullWidth
+                  value={flipUiValue(ov?.[key])}
+                  onChange={(ui) => onChangeOv(setPropEntry(ov, key, flipEntryFromUi(ui)))}
+                  data={FLIP_OPTS}
+                  styles={{ label: { fontSize: 10, paddingInline: 4 } }}
+                />
+                <Text size="xs" c="dimmed">
+                  map: {inherited ? 'on' : 'off'}
+                </Text>
+              </Stack>
+            );
+          })}
         </SimpleGrid>
       )}
     </Paper>
@@ -420,7 +461,7 @@ export function SegmentOverrideTable({
       const template = getGlobalSegmentOverrideTemplate(segments, overrides);
       emit({
         segmentSourceMode: mode,
-        segmentOverrides: applySegmentOverrideToAll(segments, template),
+        segmentOverrides: applySegmentOverrideToAll(segments, template, overrides),
       });
       return;
     }
@@ -475,6 +516,7 @@ export function SegmentOverrideTable({
                 Effect, palette, speed, intensity, and WLED custom vars (c1/c2 0–255, c3 0–31,
                 o1–o3) apply to every segment in this map. Switch to Per-segment for blend/colors or
                 different values per strip. Extract targets still win per field when set below.
+                Reverse/Mirror are per-segment — switch to Per-segment to override.
               </Text>
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                 {GLOBAL_PROP_COLS.map((col) => {
@@ -520,7 +562,7 @@ export function SegmentOverrideTable({
                       sx: { mode: 'default' },
                       ix: { mode: 'default' },
                     };
-                    emit({ segmentOverrides: applySegmentOverrideToAll(segments, next) });
+                    emit({ segmentOverrides: applySegmentOverrideToAll(segments, next, overrides) });
                   }}
                 >
                   Use rule.effect for all four
@@ -537,7 +579,7 @@ export function SegmentOverrideTable({
                       sx: { mode: 'stored' },
                       ix: { mode: 'stored' },
                     };
-                    emit({ segmentOverrides: applySegmentOverrideToAll(segments, next) });
+                    emit({ segmentOverrides: applySegmentOverrideToAll(segments, next, overrides) });
                   }}
                 >
                   Use map stored for all four

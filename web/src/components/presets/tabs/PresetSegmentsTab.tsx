@@ -23,7 +23,8 @@ export function PresetSegmentsTab({
           : activeMap
             ? ` (“${activeMap.name}”)`
             : ''}
-        . Choose stored / default / custom for each property.
+        . Choose stored / default / custom for each property. Reverse and Mirror are
+        per-segment: Inherit, On, or Off.
       </Text>
 
       {!hasMap && (

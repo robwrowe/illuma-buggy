@@ -108,7 +108,7 @@ Otherwise `show_cue` is ignored and the command follows the normal MANUAL gate. 
 | `get_rule_log` | Pull newest ring entries (`limit` 1–96, clamped). Optional `events` string or array allow-list. Always served from RAM ring (SD is a durable mirror) |
 | `ble_capture_config` | Starts/stops recording live Disney BLE traffic to the app (separate from the always-on unmatched-packet log). `duration_ms` auto-stops; omit for manual stop only |
 | `mb_unmatched_log_config` | Independent of `ble_capture_config` — always-on log of rule-engine misses, toggled/persisted separately |
-| `set_mb_rules` (aliases: `mb_rules_config`, `mb_mapping_config`) | Full rules/segment-map replacement. Accepts either `{"mapping": {...}}` or the mapping object directly at top level. Persisted to SPIFFS `/mb_rules.json` via a temp-file-then-rename write (not NVS — the old NVS blob storage overflowed the 20 KB partition and is actively cleared on every write). Failed persist ACKs `reason: fs_persist` and sets sticky `mb_rules_fs_degraded` |
+| `set_mb_rules` (aliases: `mb_rules_config`, `mb_mapping_config`) | Full rules/segment-map replacement. Accepts either `{"mapping": {...}}` or the mapping object directly at top level. Persisted to SPIFFS `/mb_rules.json` via a temp-file-then-rename write (not NVS — the old NVS blob storage overflowed the 20 KB partition and is actively cleared on every write). Failed persist ACKs `reason: fs_persist` and sets sticky `mb_rules_fs_degraded`. `segmentOverrides.rev` / `mi` are bare bools when set (`false` is meaningful); absent inherits the segment map. See `docs/ble-packets-details/mb-rules-wire-format.md`. |
 
 Chase `sx`/`grp` and solid colors come from **rules/presets**, not global chase config (`mb_chase_config` / `five_point` removed).
 
