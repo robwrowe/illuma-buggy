@@ -385,6 +385,59 @@ function stripNullAnchors(value: unknown): unknown {
   return out;
 }
 
+function compactAnchor(anchor: unknown): unknown {
+  if (typeof anchor === 'string') return anchor;
+  if (!anchor || typeof anchor !== 'object') return undefined;
+  const a = anchor as Record<string, unknown>;
+  const byte = String(a.byte ?? '').replace(/[^0-9a-fA-F]/g, '').slice(0, 2).toUpperCase();
+  if (byte.length !== 2) return undefined;
+  const occurrence = Number.isFinite(Number(a.occurrence)) ? Math.max(1, Math.round(Number(a.occurrence))) : 1;
+  const searchFrom = Number.isFinite(Number(a.searchFrom)) ? Math.max(0, Math.round(Number(a.searchFrom))) : 0;
+  const searchLen = Number.isFinite(Number(a.searchLen)) ? Math.max(0, Math.round(Number(a.searchLen))) : 0;
+  const deltaBytes = Number.isFinite(Number(a.deltaBytes)) ? Math.round(Number(a.deltaBytes)) : 0;
+  const fromEnd = !!(a.fromEnd || a.reverse);
+  if (occurrence === 1 && searchFrom === 0 && searchLen === 0 && !fromEnd) {
+    return deltaBytes ? `${byte}${deltaBytes > 0 ? '+' : ''}${deltaBytes}` : byte;
+  }
+  return { byte, occurrence, searchFrom, searchLen, deltaBytes, ...(fromEnd ? { fromEnd: true } : {}) };
+}
+
+function compactAnchorsDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(compactAnchorsDeep);
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (k === 'anchor') {
+      const compact = compactAnchor(v);
+      if (compact !== undefined) out.anchor = compact;
+      continue;
+    }
+    out[k] = compactAnchorsDeep(v);
+  }
+  return out;
+}
+
+function compactMatchNode(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(compactMatchNode);
+  if (!node || typeof node !== 'object') return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === 'name' || k === 'note') continue;
+    if (k === 'mask' && Number(v) === 255) continue;
+    if (k === 'children') {
+      out.children = compactMatchNode(v);
+      continue;
+    }
+    if (k === 'anchor') {
+      const compact = compactAnchor(v);
+      if (compact !== undefined) out.anchor = compact;
+      continue;
+    }
+    out[k] = v && typeof v === 'object' ? compactMatchNode(v) : v;
+  }
+  return out;
+}
+
 function compactRule(rule: unknown): unknown {
   if (!rule || typeof rule !== 'object') return rule;
   const r = rule as Record<string, unknown>;
@@ -401,7 +454,13 @@ function compactRule(rule: unknown): unknown {
       return targets ? { ...rest, targets } : { ...rest };
     });
   }
-  return stripNullAnchors(next);
+  if (next.match) next.match = compactMatchNode(next.match);
+  if (next.enabled !== false) delete next.enabled;
+  if (next.priority === 100) delete next.priority;
+  if (!next.ignoreLowerPriority) delete next.ignoreLowerPriority;
+  if (!next.ignoreAllOtherRules) delete next.ignoreAllOtherRules;
+  if (!next.reportAsUnmatched) delete next.reportAsUnmatched;
+  return compactAnchorsDeep(stripNullAnchors(next));
 }
 
 /**

@@ -118,6 +118,7 @@ const LEAF_TYPE_OPTS = [
   { value: 'bytesAtOffset', label: 'bytesAtOffset' },
   { value: 'containsInstruction', label: 'contains instruction' },
   { value: 'instructionCount', label: 'instruction count' },
+  { value: 'instructionByte', label: 'instruction byte' },
 ];
 
 const TARGET_KIND_OPTS = [
@@ -260,7 +261,7 @@ function OffsetOrAnchorField({
   showAnchorExtras = true,
   allowColorFallback = true,
 }) {
-  const mode = node?.anchor ? 'anchor' : 'offset';
+  const mode = node?.instruction ? 'instruction' : (node?.anchor ? 'anchor' : 'offset');
   const anchor = node?.anchor || {
     byte: '0F',
     occurrence: 1,
@@ -273,9 +274,22 @@ function OffsetOrAnchorField({
 
   const setMode = (next) => {
     if (next === 'offset') {
-      onPatch({ anchor: null, fallbackValue: 0, requireAnchor: false });
+      onPatch({ anchor: null, instruction: '', fallbackValue: 0, requireAnchor: false });
+    } else if (next === 'instruction') {
+      onPatch({
+        anchor: null,
+        instruction: node?.instruction || '0F',
+        offset: Number.isFinite(Number(node?.offset)) ? Number(node.offset) : 0,
+        fallbackValue: fallbackIsColor
+          ? normalizeCustomHex(node?.fallbackValue) || '#000000'
+          : Number.isFinite(Number(node?.fallbackValue))
+            ? Number(node.fallbackValue)
+            : 0,
+        requireAnchor: node?.requireAnchor !== false,
+      });
     } else {
       onPatch({
+        instruction: '',
         anchor: normalizeAnchor(anchor) || anchor,
         fallbackValue: fallbackIsColor
           ? normalizeCustomHex(node?.fallbackValue) || '#000000'
@@ -309,6 +323,7 @@ function OffsetOrAnchorField({
             data={[
               { value: 'offset', label: 'Fixed' },
               { value: 'anchor', label: 'Anchor' },
+              { value: 'instruction', label: 'Instruction' },
             ]}
           />
         </Stack>
@@ -323,7 +338,30 @@ function OffsetOrAnchorField({
             flex={1}
           />
         )}
-        {mode !== 'offset' && (
+        {mode === 'instruction' && (
+          <>
+            <TextInput
+              label="Instruction prefix"
+              size="xs"
+              value={node?.instruction || ''}
+              onChange={(e) => onPatch({ instruction: e.target.value.replace(/[^0-9a-fA-F]/g, '').toUpperCase() })}
+              placeholder="0F"
+              disabled={disabled}
+              styles={{ input: { fontFamily: 'monospace', fontSize: 12 } }}
+              flex={1}
+            />
+            <NumberInput
+              label="Byte in instruction"
+              size="xs"
+              value={node?.offset ?? 0}
+              onChange={(v) => onPatch({ offset: Math.max(0, parseInt(String(v), 10) || 0) })}
+              min={0}
+              disabled={disabled}
+              flex={1}
+            />
+          </>
+        )}
+        {mode === 'anchor' && (
           <>
             <HexByteInput
               label="Marker Byte"
@@ -857,6 +895,82 @@ function ConditionLeafEditor({ node, onChange, onDelete, onDuplicate, onPasteAft
             onChange={(e) => set({ value: Number(e.target.value) || 0 })}
           />
         </Group>
+      )}
+      {node.type === 'instructionByte' && (
+        <Stack gap="xs">
+          <Group gap="xs" grow>
+            <TextInput
+              label="Instruction prefix"
+              size="xs"
+              value={node.instruction || ''}
+              onChange={(e) => set({ instruction: e.target.value.replace(/[^0-9a-fA-F]/g, '').toUpperCase() })}
+              placeholder="0F"
+              styles={{ input: { fontFamily: 'monospace', fontSize: 12 } }}
+            />
+            <NumberInput
+              label="Byte in instruction"
+              size="xs"
+              value={node.offset ?? 0}
+              onChange={(v) => set({ offset: Math.max(0, parseInt(String(v), 10) || 0) })}
+              min={0}
+            />
+          </Group>
+          <Group gap="xs" grow>
+            <SearchableSelect
+              label="Op"
+              size="xs"
+              value={node.op || 'eq'}
+              onChange={(op) => set({ op })}
+              options={BYTE_OP_OPTS}
+              allowEmpty={false}
+            />
+            <NumberInput
+              label="Value"
+              size="xs"
+              value={node.value ?? 0}
+              onChange={(v) => set({ value: Math.max(0, parseInt(String(v), 10) || 0) })}
+              min={0}
+            />
+          </Group>
+          <Group gap="xs" grow>
+            <NumberInput
+              label="Bit start"
+              size="xs"
+              value={node.bitCount != null ? (node.bitStart ?? 0) : ''}
+              placeholder="Whole byte"
+              onChange={(v) => {
+                if (v === '' || v === null || v === undefined) {
+                  set({ bitStart: undefined, bitCount: undefined });
+                  return;
+                }
+                set({
+                  bitStart: Math.min(7, Math.max(0, parseInt(String(v), 10) || 0)),
+                  bitCount: node.bitCount ?? 1,
+                });
+              }}
+              min={0}
+              max={7}
+            />
+            <NumberInput
+              label="Bit count"
+              size="xs"
+              value={node.bitCount ?? ''}
+              placeholder="Whole byte"
+              onChange={(v) => {
+                if (v === '' || v === null || v === undefined) {
+                  set({ bitStart: undefined, bitCount: undefined });
+                  return;
+                }
+                set({
+                  bitStart: node.bitStart ?? 0,
+                  bitCount: Math.min(8, Math.max(1, parseInt(String(v), 10) || 1)),
+                });
+              }}
+              min={1}
+              max={8}
+            />
+          </Group>
+        </Stack>
       )}
       {node.type === 'bytesAtOffset' && (
         <Stack gap="xs">
@@ -3069,6 +3183,20 @@ function RuleCard({
               mb="xs"
             />
             <Stack gap="xs">
+              <Switch
+                label="Use E9 show timing (v1)"
+                checked={timing.source === 'e9Show'}
+                disabled={!timing.enabled}
+                onChange={(e) =>
+                  onChange({
+                    ...rule,
+                    timing: e.currentTarget.checked
+                      ? { ...timing, source: 'e9Show', requireAnchor: true, anchor: undefined }
+                      : { ...timing, source: undefined },
+                  })
+                }
+              />
+              {timing.source !== 'e9Show' && (
               <OffsetOrAnchorField
                 label="Byte offset"
                 node={timing}
@@ -3081,6 +3209,7 @@ function RuleCard({
                   })
                 }
               />
+              )}
 
               <NumberInput
                 label="Black Hold"

@@ -345,18 +345,33 @@ export function matchBytesAtOffset(payloadBytes, offset, hex, opts = {}) {
  * @param {number[]} payloadBytes
  * @param {object} anchor
  */
+export function parseCompactAnchor(spec) {
+  const text = String(spec || '').trim();
+  const m = text.match(/^([0-9a-fA-F]{2})(?:([+-]\d+))?$/);
+  if (!m) return null;
+  return {
+    byte: m[1].toUpperCase(),
+    occurrence: 1,
+    searchFrom: 0,
+    searchLen: 0,
+    deltaBytes: m[2] ? Number(m[2]) : 0,
+  };
+}
+
 export function resolveAnchorOffset(payloadBytes, anchor) {
   if (!anchor || !payloadBytes) return -1;
-  const hex = String(anchor.byte || '').replace(/[^0-9a-fA-F]/g, '');
+  const spec = typeof anchor === 'string' ? parseCompactAnchor(anchor) : anchor;
+  if (!spec) return -1;
+  const hex = String(spec.byte || '').replace(/[^0-9a-fA-F]/g, '');
   if (hex.length < 2) return -1;
   const target = parseInt(hex.slice(0, 2), 16) & 0xff;
 
-  const occurrence = Math.max(1, Number(anchor.occurrence ?? 1));
-  const start = Math.min(Math.max(0, Number(anchor.searchFrom ?? 0)), payloadBytes.length);
-  const searchLen = Number(anchor.searchLen ?? 0);
+  const occurrence = Math.max(1, Number(spec.occurrence ?? 1));
+  const start = Math.min(Math.max(0, Number(spec.searchFrom ?? 0)), payloadBytes.length);
+  const searchLen = Number(spec.searchLen ?? 0);
   const end = searchLen > 0 ? Math.min(payloadBytes.length, start + searchLen) : payloadBytes.length;
-  const fromEnd = !!(anchor.fromEnd || anchor.reverse);
-  const delta = Number(anchor.deltaBytes ?? 0);
+  const fromEnd = !!(spec.fromEnd || spec.reverse);
+  const delta = Number(spec.deltaBytes ?? 0);
 
   const finish = (i) => {
     const result = i + delta;
@@ -383,14 +398,56 @@ export function resolveAnchorOffset(payloadBytes, anchor) {
   return -1;
 }
 
+/** E9 record index/length in a Disney payload, or null when absent. */
+export function e9ShowRecord(payloadBytes) {
+  const bytes = Array.from(payloadBytes || []);
+  let i = 0;
+  if (bytes.length >= 2 && bytes[0] >= 0xe0 && bytes[0] <= 0xe3 && bytes[1] === 0x00) i = 2;
+  while (i + 1 < bytes.length) {
+    const tag = bytes[i] & 0xff;
+    const len = bytes[i + 1] & 0x1f;
+    const start = i + 2;
+    const end = start + len;
+    if (end > bytes.length) break;
+    if (tag === 0xe9 && len >= 2) return { index: i, len };
+    i = end;
+  }
+  return null;
+}
+
+export function e9ShowTimingOffset(payloadBytes) {
+  const rec = e9ShowRecord(payloadBytes);
+  if (!rec || rec.len < 2) return -1;
+  const v1 = rec.index + 3;
+  return v1 < payloadBytes.length ? v1 : -1;
+}
+
+export function findShowInstruction(program, prefix) {
+  const clean = String(prefix || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  if (!clean.length || (clean.length & 1) || !program) return null;
+  const instructions = splitShowInstructions(program);
+  return instructions.find((ins) => ins.hex.startsWith(clean)) || null;
+}
+
+export function resolveInstructionOffset(payloadBytes, prefix, byteIndex) {
+  const program = e9ShowProgram(payloadBytes);
+  if (!program) return -1;
+  const ins = findShowInstruction(program, prefix);
+  const index = Number(byteIndex ?? 0);
+  if (!ins || !Number.isFinite(index) || index < 0 || index >= ins.bytes.length) return -1;
+  const rec = e9ShowRecord(payloadBytes);
+  if (!rec) return -1;
+  return rec.index + 4 + ins.offset + index;
+}
+
 /**
- * Mirrors firmware resolveOffsetOrAnchor(). Returns -1 if an anchor is present but
- * not found; otherwise returns node.offset ?? fallbackOffset.
- * @param {number[]} payloadBytes
- * @param {object} node
- * @param {number} fallbackOffset
+ * Mirrors firmware resolveOffsetOrAnchor(). Returns -1 if an instruction,
+ * E9 timing byte, or anchor is present but not found; otherwise returns
+ * node.offset ?? fallbackOffset.
  */
 export function resolveOffsetOrAnchor(payloadBytes, node, fallbackOffset) {
+  if (node?.source === 'e9Show') return e9ShowTimingOffset(payloadBytes);
+  if (node?.instruction) return resolveInstructionOffset(payloadBytes, node.instruction, node.offset ?? 0);
   if (node?.anchor) {
     return resolveAnchorOffset(payloadBytes, node.anchor);
   }
@@ -413,8 +470,11 @@ function tryFallbackColor(node) {
 }
 
 function nodeRequiresUnresolvedAnchor(payloadBytes, node) {
-  if (!node?.requireAnchor || !node?.anchor) return false;
-  return resolveAnchorOffset(payloadBytes, node.anchor) < 0;
+  if (!node?.requireAnchor) return false;
+  if (node.source === 'e9Show' || node.instruction || node.anchor) {
+    return resolveOffsetOrAnchor(payloadBytes, node, 0) < 0;
+  }
+  return false;
 }
 
 function channelGroupRequiresUnresolvedAnchor(payloadBytes, channelGroup) {
@@ -451,8 +511,11 @@ export function ruleRequiredAnchorsOk(rule, payloadBytes) {
 
 /** Display label for an offset or anchor-relative node (extract / leaf / channel). */
 export function formatOffsetOrAnchorLabel(node) {
+  if (node?.source === 'e9Show') return 'E9 v1';
+  if (node?.instruction) return `${node.instruction}[${node.offset ?? 0}]`;
   if (node?.anchor) {
-    const a = node.anchor;
+    const a = typeof node.anchor === 'string' ? parseCompactAnchor(node.anchor) : node.anchor;
+    if (!a) return `anchor ${node.anchor}`;
     const delta = Number(a.deltaBytes ?? 0);
     const deltaStr = delta ? (delta > 0 ? `+${delta}` : String(delta)) : '';
     const dirStr = a.fromEnd || a.reverse ? ' fromEnd' : '';
@@ -529,24 +592,31 @@ export function evaluateLeaf(payloadBytes, leaf) {
     const found = instructions.some((ins) => ins.hex.startsWith(clean));
     return leaf.op === 'neq' ? !found : found;
   }
+  if (type === 'instructionByte') {
+    const offset = resolveInstructionOffset(payloadBytes, leaf.instruction, leaf.offset ?? 0);
+    if (offset < 0) return false;
+    const op = leaf.op || 'eq';
+    if (leaf.bitCount != null) {
+      const v = extractBits(payloadBytes, offset, Number(leaf.bitStart ?? 0), Number(leaf.bitCount ?? 1));
+      return compareOp(v, op, Number(leaf.value ?? 0));
+    }
+    if (op === 'maskEq') {
+      if (offset >= payloadBytes.length) return false;
+      const mask = Number(leaf.mask ?? 0xff) & 0xff;
+      const want = Number(leaf.value ?? 0) & 0xff;
+      return ((payloadBytes[offset] & mask) & 0xff) === want;
+    }
+    return compareOp(extractBits(payloadBytes, offset, 0, 8), op, Number(leaf.value ?? 0));
+  }
   return false;
 }
 
 /** E9 show program bytes after v0/v1, or null when the packet has no E9 record. */
 export function e9ShowProgram(payloadBytes) {
+  const rec = e9ShowRecord(payloadBytes);
+  if (!rec) return null;
   const bytes = Array.from(payloadBytes || []);
-  let i = 0;
-  if (bytes.length >= 2 && bytes[0] >= 0xe0 && bytes[0] <= 0xe3 && bytes[1] === 0x00) i = 2;
-  while (i + 1 < bytes.length) {
-    const tag = bytes[i] & 0xff;
-    const len = (bytes[i + 1] & 0x1f);
-    const start = i + 2;
-    const end = start + len;
-    if (end > bytes.length) break;
-    if (tag === 0xe9 && len >= 2) return bytes.slice(start + 2, end);
-    i = end;
-  }
-  return null;
+  return bytes.slice(rec.index + 4, rec.index + 2 + rec.len);
 }
 
 /**
@@ -642,6 +712,10 @@ function describeConditionLeaf(leaf) {
   }
   if (type === 'instructionCount') {
     return `instructionCount ${leaf.op || 'eq'} ${leaf.value ?? 0}`;
+  }
+  if (type === 'instructionByte') {
+    const bits = leaf.bitCount != null ? ` [${leaf.bitStart ?? 0}+:${leaf.bitCount}]` : '';
+    return `instructionByte ${leaf.instruction || ''}[${leaf.offset ?? 0}]${bits} ${leaf.op || 'eq'} ${leaf.value ?? 0}`;
   }
   if (type === 'byteCompare') {
     return `byteCompare ${formatOffsetOrAnchorLabel(leaf.left)} ${leaf.op || 'eq'} ${formatOffsetOrAnchorLabel(leaf.right)}`;
@@ -1114,6 +1188,7 @@ export function previewNamedColorSources(colorSources, payloadBytes, colors) {
       map[name] = previewColorSource({
         offset: src.offset,
         anchor: src.anchor,
+        instruction: src.instruction,
         fallbackValue: src.fallbackValue,
         requireAnchor: src.requireAnchor,
         bitStart: src.bitStart,

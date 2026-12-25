@@ -104,7 +104,25 @@ Tuple encoding (`["segId", slot]`) is **not** used yet — defer until measured 
 
 ## 3. Match conditions (`type` / `op`)
 
-Not compacted in this pass. Revisit only if payload still presses the 128KB budget.
+Compacted on the BLE / SPIFFS path only. Editor, preview, and export stay verbose.
+
+| Verbose | Wire |
+|---|---|
+| Match `name` / `note` | Omitted |
+| `mask: 255` | Omitted (firmware default) |
+| `enabled: true`, ignore flags `false`, `reportAsUnmatched: false`, `priority: 100` | Omitted |
+| Common anchor `{byte, occurrence:1, searchFrom:0, searchLen:0, deltaBytes}` | `"E9+5"` / `"E9"` |
+| Other anchors | Verbose object |
+
+New instruction leaves:
+
+```json
+{ "type": "containsInstruction", "value": "0F", "op": "eq" }
+{ "type": "instructionCount", "op": "gte", "value": 1 }
+{ "type": "instructionByte", "instruction": "0F", "offset": 1, "bitStart": 5, "bitCount": 3, "op": "eq", "value": 2 }
+```
+
+Extracts, color sources, and timing may set `"instruction": "0F"` plus a byte index inside that instruction. Show timing may set `"source": "e9Show"` to read the E9 record's `v1` byte (`v0` is the previous byte).
 
 ---
 

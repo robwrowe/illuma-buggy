@@ -45,7 +45,24 @@ export function shortRuleId() {
 }
 
 /** Normalize (or drop) an anchor spec. Returns null if invalid/absent — offset then applies. */
+export function normalizeInstructionPrefix(raw) {
+  const hex = String(raw ?? '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  if (!hex.length || (hex.length & 1)) return '';
+  return hex;
+}
+
 export function normalizeAnchor(raw) {
+  if (typeof raw === 'string') {
+    const m = raw.trim().match(/^([0-9a-fA-F]{2})(?:([+-]\d+))?$/);
+    if (!m) return null;
+    return {
+      byte: m[1].toUpperCase(),
+      occurrence: 1,
+      searchFrom: 0,
+      searchLen: 0,
+      deltaBytes: m[2] ? Number(m[2]) : 0,
+    };
+  }
   if (!raw || typeof raw !== 'object') return null;
   const byte = String(raw.byte ?? '').replace(/[^0-9a-fA-F]/g, '').slice(0, 2);
   if (byte.length !== 2) return null;
@@ -113,6 +130,9 @@ export function createEmptyCondition(type = 'hexPrefix') {
   }
   if (type === 'instructionCount') {
     return { type: 'instructionCount', op: 'eq', value: 1 };
+  }
+  if (type === 'instructionByte') {
+    return { type: 'instructionByte', instruction: '0F', offset: 0, op: 'eq', value: 0 };
   }
   return { type: 'hexPrefix', value: '' };
 }
@@ -1210,9 +1230,10 @@ function normalizeColorBlendSource(raw, fallbackOffset = 0) {
     );
     const normCh = (ch, fo) => {
       const src = ch && typeof ch === 'object' ? ch : {};
+      const instruction = normalizeInstructionPrefix(src.instruction);
       return {
         offset: Number.isFinite(src.offset) ? Math.max(0, Number(src.offset)) : fo,
-        anchor: normalizeAnchor(src.anchor),
+        ...(instruction ? { instruction } : { anchor: normalizeAnchor(src.anchor) }),
         ...normalizeAnchorExtras(src),
         bitStart: Number.isFinite(src.bitStart) ? Math.min(7, Math.max(0, Number(src.bitStart))) : 0,
         bitCount: Number.isFinite(src.bitCount) ? Math.min(32, Math.max(1, Number(src.bitCount))) : 8,
@@ -1235,7 +1256,9 @@ function normalizeColorBlendSource(raw, fallbackOffset = 0) {
   return {
     kind: 'palette',
     offset: Number.isFinite(raw.offset) ? Math.max(0, Number(raw.offset)) : fallbackOffset,
-    anchor: normalizeAnchor(raw.anchor),
+    ...(normalizeInstructionPrefix(raw.instruction)
+      ? { instruction: normalizeInstructionPrefix(raw.instruction) }
+      : { anchor: normalizeAnchor(raw.anchor) }),
     ...normalizeAnchorExtras(raw),
     bitStart: Number.isFinite(raw.bitStart) ? Math.min(7, Math.max(0, Number(raw.bitStart))) : 0,
     bitCount: Number.isFinite(raw.bitCount) ? Math.min(32, Math.max(1, Number(raw.bitCount))) : 8,
@@ -1252,7 +1275,9 @@ function normalizeColorBlend(raw) {
     ? {
       mode: 'extract',
       offset: Number.isFinite(ratioRaw.offset) ? Math.max(0, Number(ratioRaw.offset)) : 0,
-      anchor: normalizeAnchor(ratioRaw.anchor),
+      ...(normalizeInstructionPrefix(ratioRaw.instruction)
+        ? { instruction: normalizeInstructionPrefix(ratioRaw.instruction) }
+        : { anchor: normalizeAnchor(ratioRaw.anchor) }),
       ...normalizeAnchorExtras(ratioRaw),
       bitStart: Number.isFinite(ratioRaw.bitStart) ? Math.min(7, Math.max(0, Number(ratioRaw.bitStart))) : 0,
       bitCount: Number.isFinite(ratioRaw.bitCount) ? Math.min(32, Math.max(1, Number(ratioRaw.bitCount))) : 8,
@@ -1276,9 +1301,10 @@ function normalizeChannelGroup(raw, fallbackOffset = 8) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const normCh = (ch, fo) => {
     const c = ch && typeof ch === 'object' ? ch : {};
+    const instruction = normalizeInstructionPrefix(c.instruction);
     return {
       offset: Number.isFinite(c.offset) ? Math.max(0, Number(c.offset)) : fo,
-      anchor: normalizeAnchor(c.anchor),
+      ...(instruction ? { instruction } : { anchor: normalizeAnchor(c.anchor) }),
       ...normalizeAnchorExtras(c),
       bitStart: Number.isFinite(c.bitStart) ? Math.min(7, Math.max(0, Number(c.bitStart))) : 0,
       bitCount: Number.isFinite(c.bitCount) ? Math.min(32, Math.max(1, Number(c.bitCount))) : 8,
@@ -1311,11 +1337,12 @@ export function normalizeColorSource(raw, index = 0) {
       channelGroup: normalizeChannelGroup(raw.channelGroup, 8),
     };
   }
+  const instruction = normalizeInstructionPrefix(raw.instruction);
   return {
     name: name || d.name,
     kind: 'palette',
     offset: Number.isFinite(raw.offset) ? Math.max(0, Number(raw.offset)) : 0,
-    anchor: normalizeAnchor(raw.anchor),
+    ...(instruction ? { instruction } : { anchor: normalizeAnchor(raw.anchor) }),
     ...normalizeAnchorExtras(raw),
     bitStart: Number.isFinite(raw.bitStart) ? Math.min(7, Math.max(0, Number(raw.bitStart))) : 0,
     bitCount: Number.isFinite(raw.bitCount) ? Math.min(32, Math.max(1, Number(raw.bitCount))) : 8,
@@ -1396,7 +1423,9 @@ export function normalizeExtract(raw) {
     name: typeof raw.name === 'string' ? raw.name : '',
     source,
     offset: Number.isFinite(raw.offset) ? Math.max(0, Number(raw.offset)) : 0,
-    anchor: normalizeAnchor(raw.anchor),
+    ...(normalizeInstructionPrefix(raw.instruction)
+      ? { instruction: normalizeInstructionPrefix(raw.instruction) }
+      : { anchor: normalizeAnchor(raw.anchor) }),
     ...normalizeAnchorExtras(raw),
     bitStart: Number.isFinite(raw.bitStart) ? Math.min(7, Math.max(0, Number(raw.bitStart))) : 0,
     bitCount: Number.isFinite(raw.bitCount) ? Math.min(32, Math.max(1, Number(raw.bitCount))) : 8,
@@ -1418,9 +1447,10 @@ export function normalizeExtract(raw) {
       const src = ch && typeof ch === 'object' ? ch : {};
       const defaultBitStart = scaleIsDirect ? 0 : 1;
       const defaultBitCount = scaleIsDirect ? 8 : 6;
+      const instruction = normalizeInstructionPrefix(src.instruction);
       return {
         offset: Number.isFinite(src.offset) ? Math.max(0, Number(src.offset)) : fallbackOffset,
-        anchor: normalizeAnchor(src.anchor),
+        ...(instruction ? { instruction } : { anchor: normalizeAnchor(src.anchor) }),
         ...normalizeAnchorExtras(src),
         bitStart: Number.isFinite(src.bitStart) ? Math.min(7, Math.max(0, Number(src.bitStart))) : defaultBitStart,
         bitCount: Number.isFinite(src.bitCount) ? Math.min(32, Math.max(1, Number(src.bitCount))) : defaultBitCount,
@@ -1502,6 +1532,23 @@ export function normalizeConditionNode(raw) {
         op: CMP_OPS.has(raw.op) ? raw.op : 'eq',
         value: Number.isFinite(Number(raw.value)) ? Number(raw.value) : 0,
       }, raw);
+    }
+    if (type === 'instructionByte') {
+      const node = {
+        type: 'instructionByte',
+        instruction: normalizeInstructionPrefix(raw.instruction),
+        offset: Number.isFinite(raw.offset) ? Math.max(0, Number(raw.offset)) : 0,
+        op: raw.op === 'maskEq' || CMP_OPS.has(raw.op) ? raw.op : 'eq',
+        value: Number.isFinite(Number(raw.value)) ? Number(raw.value) : 0,
+      };
+      if (raw.bitCount != null) {
+        node.bitStart = Number.isFinite(raw.bitStart) ? Math.min(7, Math.max(0, Number(raw.bitStart))) : 0;
+        node.bitCount = Number.isFinite(raw.bitCount) ? Math.min(8, Math.max(1, Number(raw.bitCount))) : 1;
+      }
+      if (Number.isFinite(raw.mask) && (Number(raw.mask) & 0xff) !== 0xff) {
+        node.mask = Number(raw.mask) & 0xff;
+      }
+      return attachConditionMeta(node, raw);
     }
     if (type === 'bits') {
       const op = CMP_OPS.has(raw.op) ? raw.op : 'eq';
@@ -1620,10 +1667,11 @@ export function normalizeRuleTiming(raw) {
     if (Number.isFinite(n) && n >= 0) fadeOverrideMs = n;
   }
   const timingAnchor = normalizeAnchor(raw.anchor);
+  const e9Show = raw.source === 'e9Show';
   return {
     enabled: !!raw.enabled,
     offset: Number.isFinite(raw.offset) ? Math.max(0, Number(raw.offset)) : d.offset,
-    ...(timingAnchor ? { anchor: timingAnchor } : {}),
+    ...(e9Show ? { source: 'e9Show' } : (timingAnchor ? { anchor: timingAnchor } : {})),
     ...normalizeAnchorExtras(raw),
     cooldownSec: Number.isFinite(raw.cooldownSec) ? Math.max(0, Number(raw.cooldownSec)) : d.cooldownSec,
     cooldownResetMode: COOLDOWN_RESET_MODES.has(raw.cooldownResetMode) ? raw.cooldownResetMode : d.cooldownResetMode,
@@ -1855,6 +1903,51 @@ export function compactExtractEntry(ex) {
   return { ...rest };
 }
 
+export function compactAnchor(anchor) {
+  const spec = normalizeAnchor(anchor);
+  if (!spec) return undefined;
+  if (spec.occurrence === 1 && spec.searchFrom === 0 && spec.searchLen === 0 && !spec.fromEnd) {
+    return spec.deltaBytes ? `${spec.byte}${spec.deltaBytes > 0 ? '+' : ''}${spec.deltaBytes}` : spec.byte;
+  }
+  return spec;
+}
+
+function compactAnchorsDeep(value) {
+  if (Array.isArray(value)) return value.map(compactAnchorsDeep);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (k === 'anchor') {
+      const compact = compactAnchor(v);
+      if (compact !== undefined) out.anchor = compact;
+      continue;
+    }
+    out[k] = compactAnchorsDeep(v);
+  }
+  return out;
+}
+
+function compactMatchNode(node) {
+  if (Array.isArray(node)) return node.map(compactMatchNode);
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === 'name' || k === 'note') continue;
+    if (k === 'mask' && Number(v) === 255) continue;
+    if (k === 'children') {
+      out.children = compactMatchNode(v);
+      continue;
+    }
+    if (k === 'anchor') {
+      const compact = compactAnchor(v);
+      if (compact !== undefined) out.anchor = compact;
+      continue;
+    }
+    out[k] = v && typeof v === 'object' ? compactMatchNode(v) : v;
+  }
+  return out;
+}
+
 export function compactRule(rule) {
   if (!rule || typeof rule !== 'object') return rule;
   const next = { ...rule };
@@ -1864,9 +1957,15 @@ export function compactRule(rule) {
   if (Array.isArray(rule.extract)) {
     next.extract = rule.extract.map(compactExtractEntry);
   }
+  if (next.match) next.match = compactMatchNode(next.match);
+  if (next.enabled !== false) delete next.enabled;
+  if (next.priority === 100) delete next.priority;
+  if (!next.ignoreLowerPriority) delete next.ignoreLowerPriority;
+  if (!next.ignoreAllOtherRules) delete next.ignoreAllOtherRules;
+  if (!next.reportAsUnmatched) delete next.reportAsUnmatched;
   // Drop JSON null anchors — firmware must use absolute offset; `"anchor":null`
   // has historically been mis-read as an empty object on some ArduinoJson paths.
-  return stripNullAnchors(next);
+  return compactAnchorsDeep(stripNullAnchors(next));
 }
 
 /** Deep-delete `anchor: null` so BLE/NVS never stores a null anchor object. */

@@ -101,26 +101,61 @@ static int hexNibble(char c) {
   return -1;
 }
 
+static int e9ShowTimingOffset(const uint8_t* payload, size_t plen);
+static int resolveInstructionOffset(const uint8_t* payload, size_t plen, const char* prefix, int byteIndex);
+
 // ── Anchor-relative offset resolution ───────────────────────────────────
 
-// Returns -1 (not found) or a valid index < plen.
-static int resolveAnchorOffset(const uint8_t* payload, size_t plen, JsonObjectConst anchor) {
-  if (anchor.isNull() || !payload) return -1;
-  const char* byteHex = anchor["byte"] | "";
-  if (!byteHex || strlen(byteHex) < 2) return -1;
-  int hi = hexNibble(byteHex[0]);
-  int lo = hexNibble(byteHex[1]);
-  if (hi < 0 || lo < 0) return -1;
-  uint8_t target = (uint8_t)((hi << 4) | lo);
+static bool parseCompactAnchor(const char* spec, uint8_t& target, long& delta) {
+  if (!spec) return false;
+  while (*spec == ' ') spec++;
+  int hi = hexNibble(spec[0]);
+  int lo = hexNibble(spec[1]);
+  if (hi < 0 || lo < 0) return false;
+  target = (uint8_t)((hi << 4) | lo);
+  spec += 2;
+  if (*spec == 0) {
+    delta = 0;
+    return true;
+  }
+  if (*spec != '+' && *spec != '-') return false;
+  char* end = nullptr;
+  delta = strtol(spec, &end, 10);
+  return end && *end == 0;
+}
 
-  int occurrence = anchor["occurrence"] | 1;
-  if (occurrence < 1) occurrence = 1;
-  size_t start = (size_t)(anchor["searchFrom"] | 0);
+// Returns -1 (not found) or a valid index < plen.
+static int resolveAnchorOffset(const uint8_t* payload, size_t plen, JsonVariantConst anchorVar) {
+  if (anchorVar.isNull() || !payload) return -1;
+
+  uint8_t target = 0;
+  int occurrence = 1;
+  size_t start = 0;
+  int searchLen = 0;
+  bool fromEnd = false;
+  long delta = 0;
+
+  if (anchorVar.is<const char*>()) {
+    if (!parseCompactAnchor(anchorVar.as<const char*>(), target, delta)) return -1;
+  } else {
+    JsonObjectConst anchor = anchorVar.as<JsonObjectConst>();
+    if (anchor.isNull()) return -1;
+    const char* byteHex = anchor["byte"] | "";
+    if (!byteHex || strlen(byteHex) < 2) return -1;
+    int hi = hexNibble(byteHex[0]);
+    int lo = hexNibble(byteHex[1]);
+    if (hi < 0 || lo < 0) return -1;
+    target = (uint8_t)((hi << 4) | lo);
+    occurrence = anchor["occurrence"] | 1;
+    if (occurrence < 1) occurrence = 1;
+    start = (size_t)(anchor["searchFrom"] | 0);
+    searchLen = anchor["searchLen"] | 0;
+    fromEnd = (anchor["fromEnd"] | false) || (anchor["reverse"] | false);
+    delta = (long)(anchor["deltaBytes"] | 0);
+  }
+
   if (start > plen) start = plen;
-  int searchLen = anchor["searchLen"] | 0;
   size_t end = (searchLen > 0) ? min(plen, start + (size_t)searchLen) : plen;
-  bool fromEnd = (anchor["fromEnd"] | false) || (anchor["reverse"] | false);
-  long delta = (long)(anchor["deltaBytes"] | 0);
 
   auto finish = [&](size_t i) -> int {
     long result = (long)i + delta;
@@ -153,22 +188,40 @@ static int resolveAnchorOffset(const uint8_t* payload, size_t plen, JsonObjectCo
 // fall through to absolute `offset` (editor stores `"anchor": null` on fixed leaves).
 // Uses JsonObjectConst: node["anchor"] on a const JsonObject is JsonVariantConst,
 // which cannot convert to mutable JsonObject (ArduinoJson InvalidConversion).
-static bool isUsableAnchorObject(JsonVariantConst av, JsonObjectConst& outAnchor) {
-  outAnchor = av.as<JsonObjectConst>();
-  if (outAnchor.isNull()) return false;
-  const char* byteHex = outAnchor["byte"] | "";
+static bool isUsableAnchor(JsonVariantConst av) {
+  if (av.isNull()) return false;
+  if (av.is<const char*>()) {
+    uint8_t target = 0;
+    long delta = 0;
+    return parseCompactAnchor(av.as<const char*>(), target, delta);
+  }
+  JsonObjectConst anchor = av.as<JsonObjectConst>();
+  if (anchor.isNull()) return false;
+  const char* byteHex = anchor["byte"] | "";
   return byteHex && strlen(byteHex) >= 2;
 }
 
-// Resolves offset from either node["anchor"] (if present) or node["offset"] (fallback).
-// Returns -1 when an anchor is present but its marker isn't found — callers must treat
+static bool nodeUsesE9ShowTiming(const JsonObject& node) {
+  const char* source = node["source"] | "";
+  return strcmp(source, "e9Show") == 0;
+}
+
+static const char* nodeInstructionPrefix(const JsonObject& node) {
+  const char* prefix = node["instruction"] | "";
+  return (prefix && prefix[0]) ? prefix : nullptr;
+}
+
+// Resolves offset from instruction, E9 show timing, anchor, or node["offset"].
+// Returns -1 when a required marker/instruction is missing — callers must treat
 // -1 as "value unavailable", NOT as offset 0. Use node["fallbackValue"] for extract
 // defaults; if node["requireAnchor"] is true, findMatchingRule skips the rule.
 static int resolveOffsetOrAnchor(const uint8_t* payload, size_t plen, const JsonObject& node,
                                  int fallbackOffset) {
-  JsonObjectConst anchor;
-  if (isUsableAnchorObject(node["anchor"], anchor)) {
-    return resolveAnchorOffset(payload, plen, anchor);
+  if (nodeUsesE9ShowTiming(node)) return e9ShowTimingOffset(payload, plen);
+  const char* prefix = nodeInstructionPrefix(node);
+  if (prefix) return resolveInstructionOffset(payload, plen, prefix, node["offset"] | 0);
+  if (isUsableAnchor(node["anchor"])) {
+    return resolveAnchorOffset(payload, plen, node["anchor"]);
   }
   return node["offset"] | fallbackOffset;
 }
@@ -177,9 +230,10 @@ static bool nodeRequiresUnresolvedAnchor(const uint8_t* payload, size_t plen,
                                          const JsonObject& node) {
   if (node.isNull()) return false;
   if (!(node["requireAnchor"] | false)) return false;
-  JsonObjectConst anchor;
-  if (!isUsableAnchorObject(node["anchor"], anchor)) return false;
-  return resolveAnchorOffset(payload, plen, anchor) < 0;
+  if (nodeUsesE9ShowTiming(node) || nodeInstructionPrefix(node) || isUsableAnchor(node["anchor"])) {
+    return resolveOffsetOrAnchor(payload, plen, node, 0) < 0;
+  }
+  return false;
 }
 
 static bool channelGroupRequiresUnresolvedAnchor(const uint8_t* payload, size_t plen,
@@ -349,9 +403,9 @@ static int showInstructionLength(const uint8_t* p, size_t plen, size_t i) {
   return 0;
 }
 
-static bool e9ShowProgram(const uint8_t* payload, size_t plen, const uint8_t*& prog, size_t& progLen) {
-  prog = nullptr;
-  progLen = 0;
+static bool e9ShowRecord(const uint8_t* payload, size_t plen, size_t& rec, size_t& recLen) {
+  rec = 0;
+  recLen = 0;
   if (!payload || plen < 4) return false;
   size_t i = 0;
   if (plen >= 2 && payload[0] >= 0xe0 && payload[0] <= 0xe3 && payload[1] == 0x00) i = 2;
@@ -362,13 +416,81 @@ static bool e9ShowProgram(const uint8_t* payload, size_t plen, const uint8_t*& p
     const size_t end = start + len;
     if (end > plen) break;
     if (tag == 0xe9 && len >= 2) {
-      prog = payload + start + 2;
-      progLen = len - 2;
+      rec = i;
+      recLen = len;
       return true;
     }
     i = end;
   }
   return false;
+}
+
+static bool e9ShowProgram(const uint8_t* payload, size_t plen, const uint8_t*& prog, size_t& progLen) {
+  prog = nullptr;
+  progLen = 0;
+  size_t rec = 0;
+  size_t recLen = 0;
+  if (!e9ShowRecord(payload, plen, rec, recLen)) return false;
+  prog = payload + rec + 4;
+  progLen = recLen - 2;
+  return true;
+}
+
+/** v1 index inside the E9 record (v0 is the previous byte). */
+static int e9ShowTimingOffset(const uint8_t* payload, size_t plen) {
+  size_t rec = 0;
+  size_t recLen = 0;
+  if (!e9ShowRecord(payload, plen, rec, recLen) || recLen < 2) return -1;
+  const size_t v1 = rec + 3;
+  if (v1 >= plen) return -1;
+  return (int)v1;
+}
+
+static bool instructionPrefixMatch(const uint8_t* prog, size_t take, const char* hex, size_t need) {
+  return take >= need && hexBytesMatchAt(prog, take, 0, hex, need);
+}
+
+static bool findShowInstruction(const uint8_t* prog, size_t progLen, const char* hex, size_t need,
+                                size_t& instOff, size_t& instLen) {
+  instOff = 0;
+  instLen = 0;
+  if (!prog || !hex || need == 0) return false;
+  size_t i = 0;
+  while (i < progLen) {
+    const int n = showInstructionLength(prog, progLen, i);
+    const size_t take = (n <= 0 || i + (size_t)n > progLen) ? (progLen - i) : (size_t)n;
+    if (instructionPrefixMatch(prog + i, take, hex, need)) {
+      instOff = i;
+      instLen = take;
+      return true;
+    }
+    if (n <= 0 || i + (size_t)n > progLen) break;
+    i += (size_t)n;
+  }
+  return false;
+}
+
+static int resolveInstructionOffset(const uint8_t* payload, size_t plen, const char* prefix, int byteIndex) {
+  if (!prefix || !prefix[0] || byteIndex < 0) return -1;
+  size_t hexLen = strlen(prefix);
+  // Allow odd cleaned length only after stripping non-hex; require even.
+  char clean[17];
+  size_t n = 0;
+  for (size_t i = 0; prefix[i] && n + 1 < sizeof(clean); i++) {
+    char c = prefix[i];
+    if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
+    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) clean[n++] = c;
+  }
+  clean[n] = 0;
+  if (!hexStringValid(clean, n)) return -1;
+  const uint8_t* prog = nullptr;
+  size_t progLen = 0;
+  if (!e9ShowProgram(payload, plen, prog, progLen)) return -1;
+  size_t instOff = 0;
+  size_t instLen = 0;
+  if (!findShowInstruction(prog, progLen, clean, n / 2, instOff, instLen)) return -1;
+  if ((size_t)byteIndex >= instLen) return -1;
+  return (int)((prog - payload) + instOff + (size_t)byteIndex);
 }
 
 static uint32_t countShowInstructions(const uint8_t* prog, size_t progLen) {
@@ -485,6 +607,27 @@ static bool evaluateLeaf(const uint8_t* payload, size_t plen, const JsonObject& 
     bool found = showProgramContainsInstruction(prog, progLen, hex, hexLen / 2);
     const char* op = leaf["op"] | "eq";
     return (strcmp(op, "neq") == 0) ? !found : found;
+  }
+  if (strcmp(type, "instructionByte") == 0) {
+    const char* prefix = leaf["instruction"] | "";
+    int offsetResolved = resolveInstructionOffset(payload, plen, prefix, leaf["offset"] | 0);
+    if (offsetResolved < 0) return false;
+    uint8_t offset = (uint8_t)offsetResolved;
+    const char* op = leaf["op"] | "eq";
+    if (leaf.containsKey("bitCount")) {
+      uint8_t bitStart = (uint8_t)(leaf["bitStart"] | 0);
+      uint8_t bitCount = (uint8_t)(leaf["bitCount"] | 1);
+      uint32_t v = extractBits(payload, plen, offset, bitStart, bitCount);
+      return compareOp(v, op, (uint32_t)(leaf["value"] | 0));
+    }
+    if (strcmp(op, "maskEq") == 0) {
+      if (offset >= plen) return false;
+      uint8_t mask = (uint8_t)(leaf["mask"] | 0xFF);
+      uint8_t want = (uint8_t)(leaf["value"] | 0);
+      return (uint8_t)(payload[offset] & mask) == want;
+    }
+    uint32_t v = extractBits(payload, plen, offset, 0, 8);
+    return compareOp(v, op, (uint32_t)(leaf["value"] | 0));
   }
   return false;
 }
