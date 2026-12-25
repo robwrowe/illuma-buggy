@@ -24,6 +24,12 @@ import {
   buildShowProgramsFromSteps,
   buildRampTail,
   parseRampTail,
+  colorOffsetFromPercent,
+  colorOffsetLabel,
+  colorOffsetPercent,
+  cycleTimeLabel,
+  movementIsFlicker,
+  movementLabel,
 } from '../src/lib/ble/mbShowProgram.ts';
 import { mbPaletteOptions } from '../src/lib/ble/mbConstants.ts';
 import { decodeShowPaste, decodeShowPacket } from '../src/lib/ble/mbShowDecode.ts';
@@ -361,7 +367,7 @@ function rampTailParses(rows, label) {
     ramps += 1;
     if (!parseRampTail(decoded.steps[0].rampTail)) fail += 1;
   }
-  assert(ramps > 0 && fail === 0, `${label} ramp tails parse into fade rate and oscillator (${ramps} ramps)`);
+  assert(ramps > 0 && fail === 0, `${label} ramp tails parse into color offset, movement, and cycle time (${ramps} ramps)`);
 }
 rampTailParses(codes284, '284 supplied codes');
 rampTailParses(vectors418, '418 unique captures');
@@ -403,8 +409,10 @@ assert(yellowCircle.notes.length === 0, 'yellow outer circle has no unrecognized
 assert(bytesEq(yellowCircle.steps[0].rampColors, parseHexBytes('515D')), 'yellow outer circle keeps raw color bytes 51 5D');
 assert(bytesEq(yellowCircle.steps[0].rampTail, parseHexBytes('D06500D14657FF')), 'yellow outer circle keeps D0/D1 tail');
 const yellowTail = parseRampTail(yellowCircle.steps[0].rampTail);
-assert(yellowTail?.order === 'd0-d1' && yellowTail.fxRate === 0x00 && yellowTail.oscMode === 0x57 && yellowTail.oscValue === 0xff, 'yellow outer circle tail parses as fade rate and oscillator');
-assert(bytesEq(buildRampTail({ ...yellowTail, fxRate: 0x0a }), parseHexBytes('D0650AD14657FF')), 'changing fade rate keeps D0-then-D1 order');
+assert(yellowTail?.order === 'd0-d1' && yellowTail.colorOffset === 0x00 && yellowTail.oscMode === 0x57 && yellowTail.oscPeriod === 0xff, 'yellow outer circle tail parses as color offset, movement, and cycle time');
+assert(colorOffsetLabel(yellowTail.colorOffset) === 'None' && movementLabel(yellowTail.oscMode) === 'Hold, then switch' && cycleTimeLabel(yellowTail.oscMode, yellowTail.oscPeriod) === '25.5 s', 'yellow outer circle reads None, Hold then switch, 25.5 s');
+assert(bytesEq(buildRampTail({ ...yellowTail, colorOffset: 0x0a }), parseHexBytes('D0650AD14657FF')), 'changing color offset keeps D0-then-D1 order');
+assert(bytesEq(buildRampTail({ ...yellowTail, oscMode: 0x02 }), parseHexBytes('D06500D14602FF')), 'changing yellow movement changes only mm');
 assert(yellowCircle.steps[0].rampRotate && yellowCircle.steps[0].chaseStepTime === 0x00, 'yellow outer circle keeps 30 7B 00');
 assert(yellowCircle.steps[0].vibration === 0, 'yellow outer circle keeps B0');
 assert(yellowCircle.packets[0].v1 === 0x4c, 'yellow outer circle keeps v1 4C');
@@ -422,8 +430,26 @@ const innerOuterFade = decodeShowPaste('8301E100E91100440F514258F44882D146050FD0
 assert(innerOuterFade.steps.length === 1 && innerOuterFade.steps[0].showType === 'ramp', 'decode inner/outer fade as one ramp effect');
 assert(!innerOuterFade.steps[0].rampRotate, 'inner/outer fade has no rotate');
 const fadeTail = parseRampTail(innerOuterFade.steps[0].rampTail);
-assert(fadeTail?.order === 'd1-d0' && fadeTail.fxRate === 0x00 && fadeTail.oscMode === 0x05 && fadeTail.oscValue === 0x0f, 'inner/outer fade tail parses as oscillator then fade rate');
-assert(bytesEq(buildRampTail({ ...fadeTail, oscMode: 0x02 }), parseHexBytes('D146020FD06500')), 'changing oscillator mode keeps D1-then-D0 order');
+assert(fadeTail?.order === 'd1-d0' && fadeTail.colorOffset === 0x00 && fadeTail.oscMode === 0x05 && fadeTail.oscPeriod === 0x0f, 'inner/outer fade tail parses as movement then color offset');
+assert(bytesEq(buildRampTail({ ...fadeTail, oscMode: 0x02 }), parseHexBytes('D146020FD06500')), 'changing movement keeps D1-then-D0 order');
+
+const flickerTail = parseRampTail(parseHexBytes('D06511D1462A02'));
+assert(flickerTail?.colorOffset === 0x11 && flickerTail.oscMode === 0x2a && flickerTail.oscPeriod === 0x02, 'flicker ramp tail parses');
+assert(colorOffsetLabel(0x11) === 'Slight' && movementLabel(0x2a) === 'Flicker' && movementIsFlicker(0x2a), 'D0 65 11 D1 46 2A 02 reads Slight, Flicker, cycle time hidden');
+assert(bytesEq(buildRampTail({ ...flickerTail, oscMode: 0x02 }), parseHexBytes('D06511D1460202')), 'changing flicker movement changes only mm');
+assert(bytesEq(buildRampTail(flickerTail), parseHexBytes('D06511D1462A02')), 'opening flicker tail rebuilds unchanged');
+
+const linkedTail = parseRampTail(parseHexBytes('D1460685D06500'));
+assert(linkedTail?.oscMode === 0x06 && linkedTail.oscPeriod === 0x85, 'linked cycle time tail parses');
+assert(cycleTimeLabel(0x06, 0x85) === 'Linked: r05', 'D1 46 06 85 cycle time shows Linked');
+assert(bytesEq(buildRampTail(linkedTail), parseHexBytes('D1460685D06500')), 'linked cycle time bytes stay unchanged');
+assert(bytesEq(buildRampTail({ ...linkedTail, oscMode: 0x02 }), parseHexBytes('D1460285D06500')), 'changing linked movement changes only mm');
+
+assert(colorOffsetLabel(0x00) === 'None' && colorOffsetLabel(0x20) === 'Quarter' && colorOffsetLabel(0x40) === 'Half', 'color offset presets');
+assert(colorOffsetLabel(0x19) === 'Custom' && colorOffsetPercent(0x11) === 13 && colorOffsetFromPercent(13) === 0x11, 'color offset custom percent maps through xx/128');
+assert(colorOffsetLabel(0xfc) === 'Linked (FC)', 'color offset 80+ is Linked');
+assert(cycleTimeLabel(0x57, 0x0f) === '3.0 s' && cycleTimeLabel(0x57, 0x00) === 'Invalid', 'literal cycle time and zero period');
+assert(movementLabel(0x00, true) === 'Hold still' && movementLabel(0x99) === 'Custom (99)', 'chase hold still and custom movement');
 const fadeBuilt = wrapShowPacket({
   marker: 0xe1,
   cc: 'off',

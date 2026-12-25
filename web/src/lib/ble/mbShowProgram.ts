@@ -233,80 +233,146 @@ export type RampTailOrder = 'd0-d1' | 'd1-d0';
 
 export interface ParsedRampTail {
   order: RampTailOrder;
-  fxRate: number;
+  colorOffset: number;
   oscMode: number;
-  oscValue: number;
+  oscPeriod: number;
 }
 
-/** Captured D0 65 fade-rate bytes from the 418-code fixture. */
-export const RAMP_FX_RATE_BYTES = [
-  0x00, 0x05, 0x0a, 0x11, 0x19, 0x1c, 0x1e, 0x28, 0x32, 0x35, 0x36, 0x38, 0x3f, 0x43, 0x58, 0xfc,
+export const COLOR_OFFSET_PRESETS = [
+  { id: 'none', label: 'None', byte: 0x00 },
+  { id: 'slight', label: 'Slight', byte: 0x11 },
+  { id: 'quarter', label: 'Quarter', byte: 0x20 },
+  { id: 'half', label: 'Half', byte: 0x40 },
 ] as const;
 
-/** Captured D1 46 first operands. */
-export const RAMP_OSC_MODE_BYTES = [0x02, 0x04, 0x05, 0x06, 0x09, 0x0a, 0x2a, 0x57] as const;
-
-/** Captured D1 46 second operands. */
-export const RAMP_OSC_VALUE_BYTES = [
-  0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x0f, 0x10, 0x13, 0x14,
-  0x1e, 0x28, 0x2b, 0x3e, 0x85, 0xc8, 0xed, 0xf6, 0xfa, 0xff,
+export const MOVEMENT_PRESETS = [
+  { byte: 0x02, label: 'Smooth fade' },
+  { byte: 0x05, label: 'Smooth fade, shifted' },
+  { byte: 0x04, label: 'Rise and fall' },
+  { byte: 0x06, label: 'Sweep, then jump back' },
+  { byte: 0x09, label: 'Even back-and-forth' },
+  { byte: 0x0a, label: 'Slow drift (random)' },
+  { byte: 0x2a, label: 'Flicker' },
+  { byte: 0x57, label: 'Hold, then switch' },
 ] as const;
 
-const RAMP_OSC_VALUE_NAMES: Record<number, string> = {
+const OSC_PERIOD_LINKED_NAMES: Record<number, string> = {
   0x85: 'r05',
   0xc8: 'osc3_min',
   0xed: 'ramp5',
   0xf6: 'random',
   0xfa: 'not_chance',
-  0xff: 'r7F',
 };
 
-function hexByte(n: number) {
+export function hexByte(n: number) {
   return (n & 0xff).toString(16).toUpperCase().padStart(2, '0');
 }
 
-export function rampFxRateValue(byte: number) {
-  return Math.min(255, (byte & 0xff) * 2);
+export function colorOffsetIsLinked(byte: number) {
+  return (byte & 0xff) >= 0x80;
 }
 
-export function rampFxRateLabel(byte: number) {
-  return `${hexByte(byte)} — rate ${rampFxRateValue(byte)}`;
+export function colorOffsetPresetId(byte: number) {
+  const b = byte & 0xff;
+  if (colorOffsetIsLinked(b)) return 'linked';
+  const preset = COLOR_OFFSET_PRESETS.find((p) => p.byte === b);
+  return preset ? preset.id : 'custom';
 }
 
-export function rampOscModeLabel(byte: number) {
-  return `${hexByte(byte)} — ${rampFxRateValue(byte)}`;
+export function colorOffsetLabel(byte: number) {
+  const b = byte & 0xff;
+  if (colorOffsetIsLinked(b)) return `Linked (${hexByte(b)})`;
+  const preset = COLOR_OFFSET_PRESETS.find((p) => p.byte === b);
+  return preset ? preset.label : 'Custom';
 }
 
-export function rampOscValueLabel(byte: number) {
-  const named = RAMP_OSC_VALUE_NAMES[byte & 0xff];
-  return named ? `${hexByte(byte)} — ${named}` : `${hexByte(byte)} — ${rampFxRateValue(byte)}`;
+export function colorOffsetPercent(byte: number) {
+  return Math.round(((byte & 0x7f) / 128) * 100);
+}
+
+export function colorOffsetFromPercent(pct: number) {
+  return Math.max(0, Math.min(0x7f, Math.round(Number(pct) * 1.28)));
+}
+
+export function movementIsFlicker(byte: number) {
+  return (byte & 0xff) === 0x2a;
+}
+
+export function movementLabel(byte: number, chase = false) {
+  const b = byte & 0xff;
+  if (chase && b === 0x00) return 'Hold still';
+  const preset = MOVEMENT_PRESETS.find((p) => p.byte === b);
+  return preset ? preset.label : `Custom (${hexByte(b)})`;
+}
+
+export function movementOptions(current: number, chase = false) {
+  const named = [
+    ...(chase ? [{ byte: 0x00, label: 'Hold still' }] : []),
+    ...MOVEMENT_PRESETS,
+  ];
+  const b = current & 0xff;
+  const values = named.some((p) => p.byte === b) ? named : [...named, { byte: b, label: movementLabel(b, chase) }];
+  return values.map((p) => ({ value: String(p.byte), label: p.label, searchText: p.label }));
+}
+
+export function cycleTimeUsesMs(mode: number) {
+  return ((mode & 0xff) & 0x20) !== 0;
+}
+
+export function cycleTimeIsLinked(period: number) {
+  const b = period & 0xff;
+  return b >= 0x80 && b <= 0xfe;
+}
+
+export function cycleTimeSeconds(mode: number, period: number): number | null {
+  const pp = period & 0xff;
+  if (pp === 0x00 || cycleTimeIsLinked(pp)) return null;
+  if (pp === 0xff) return cycleTimeUsesMs(mode) ? 0.255 : 25.5;
+  return cycleTimeUsesMs(mode) ? pp * 0.002 : pp * 0.2;
+}
+
+export function cycleTimeLabel(mode: number, period: number) {
+  const pp = period & 0xff;
+  if (pp === 0x00) return 'Invalid';
+  if (cycleTimeIsLinked(pp)) return `Linked: ${OSC_PERIOD_LINKED_NAMES[pp] || hexByte(pp)}`;
+  if (cycleTimeUsesMs(mode)) {
+    const ms = pp === 0xff ? 255 : pp * 2;
+    return `${ms} ms`;
+  }
+  const seconds = cycleTimeSeconds(mode, pp);
+  return seconds == null ? 'Invalid' : `${seconds.toFixed(1)} s`;
+}
+
+export function cycleTimeFromSeconds(seconds: number) {
+  return Math.max(1, Math.min(0x7f, Math.round(Number(seconds) / 0.2)));
+}
+
+export function mixFloorIsLinked(byte: number) {
+  return (byte & 0xff) >= 0x80;
+}
+
+export function mixFloorLabel(byte: number) {
+  const b = byte & 0xff;
+  return mixFloorIsLinked(b) ? `Linked (${hexByte(b)})` : String(b);
 }
 
 export function parseRampTail(tail: number[] | undefined): ParsedRampTail | null {
   const t = (tail || []).map((b) => b & 0xff);
   if (t.length === 7 && t[0] === 0xd0 && t[1] === 0x65 && t[3] === 0xd1 && t[4] === 0x46) {
-    return { order: 'd0-d1', fxRate: t[2], oscMode: t[5], oscValue: t[6] };
+    return { order: 'd0-d1', colorOffset: t[2], oscMode: t[5], oscPeriod: t[6] };
   }
   if (t.length === 7 && t[0] === 0xd1 && t[1] === 0x46 && t[4] === 0xd0 && t[5] === 0x65) {
-    return { order: 'd1-d0', oscMode: t[2], oscValue: t[3], fxRate: t[6] };
+    return { order: 'd1-d0', oscMode: t[2], oscPeriod: t[3], colorOffset: t[6] };
   }
   return null;
 }
 
 export function buildRampTail(parsed: ParsedRampTail): number[] {
-  const fxRate = clampByte(parsed.fxRate);
+  const colorOffset = clampByte(parsed.colorOffset);
   const oscMode = clampByte(parsed.oscMode);
-  const oscValue = clampByte(parsed.oscValue);
-  if (parsed.order === 'd1-d0') return [0xd1, 0x46, oscMode, oscValue, 0xd0, 0x65, fxRate];
-  return [0xd0, 0x65, fxRate, 0xd1, 0x46, oscMode, oscValue];
-}
-
-export function rampTailByteOptions(bytes: readonly number[], current: number, labelFor: (byte: number) => string) {
-  const values = [...new Set([...bytes, current & 0xff])].sort((a, b) => a - b);
-  return values.map((byte) => {
-    const label = labelFor(byte);
-    return { value: String(byte), label, searchText: label };
-  });
+  const oscPeriod = clampByte(parsed.oscPeriod);
+  if (parsed.order === 'd1-d0') return [0xd1, 0x46, oscMode, oscPeriod, 0xd0, 0x65, colorOffset];
+  return [0xd0, 0x65, colorOffset, 0xd1, 0x46, oscMode, oscPeriod];
 }
 
 export function nextMarker(prev: number) {

@@ -1,8 +1,12 @@
+import { useState } from 'react';
 import {
+  Button,
   Checkbox,
+  Collapse,
   Group,
   SegmentedControl,
   SimpleGrid,
+  Slider,
   Stack,
   Text,
   TextInput,
@@ -12,24 +16,32 @@ import { SearchableSelect } from '../shared/SearchableSelect';
 import {
   BUILTIN_EFFECTS,
   COLOR_MODES,
+  COLOR_OFFSET_PRESETS,
   GRADIENTS,
   LED_MASKS,
-  RAMP_FX_RATE_BYTES,
-  RAMP_OSC_MODE_BYTES,
-  RAMP_OSC_VALUE_BYTES,
   SHOW_TYPES,
   VIBRATION_PATTERNS,
   buildRampTail,
   builtinNeedsColors,
   builtinNeedsGradient,
+  colorOffsetFromPercent,
+  colorOffsetIsLinked,
+  colorOffsetLabel,
+  colorOffsetPercent,
+  colorOffsetPresetId,
+  cycleTimeFromSeconds,
+  cycleTimeIsLinked,
+  cycleTimeLabel,
+  cycleTimeSeconds,
+  cycleTimeUsesMs,
   defaultColorMode,
   firmwarePaletteOptions,
+  hexByte,
+  mixFloorIsLinked,
+  mixFloorLabel,
+  movementIsFlicker,
+  movementOptions,
   parseRampTail,
-  rampFxRateLabel,
-  rampFxRateValue,
-  rampOscModeLabel,
-  rampOscValueLabel,
-  rampTailByteOptions,
   resolveColorMode,
   showTypeHasColorMode,
   type ColorMode,
@@ -120,6 +132,207 @@ function RgbFields({
   );
 }
 
+function HexByteInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <TextInput
+      value={draft ?? hexByte(value)}
+      maxLength={2}
+      onFocus={() => setDraft(hexByte(value))}
+      onChange={(e) => {
+        const next = e.currentTarget.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 2).toUpperCase();
+        setDraft(next);
+        if (next.length === 2) onChange(parseInt(next, 16) & 0xff);
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
+}
+
+function ColorOffsetFields({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const preset = colorOffsetPresetId(value);
+  const [wantCustom, setWantCustom] = useState(preset === 'custom');
+
+  if (colorOffsetIsLinked(value)) {
+    return (
+      <Field label="Color offset">
+        <Text size="sm">{colorOffsetLabel(value)}</Text>
+      </Field>
+    );
+  }
+
+  const selectValue = wantCustom || preset === 'custom' ? 'custom' : preset;
+  return (
+    <Stack gap="xs">
+      <Field label="Color offset">
+        <SearchableSelect
+          value={selectValue}
+          allowEmpty={false}
+          onChange={(v) => {
+            if (v === 'custom') {
+              setWantCustom(true);
+              return;
+            }
+            setWantCustom(false);
+            const next = COLOR_OFFSET_PRESETS.find((p) => p.id === v);
+            if (next) onChange(next.byte);
+          }}
+          options={[
+            ...COLOR_OFFSET_PRESETS.map((p) => ({ value: p.id, label: p.label, searchText: p.label })),
+            { value: 'custom', label: 'Custom', searchText: 'Custom' },
+          ]}
+        />
+      </Field>
+      {selectValue === 'custom' && (
+        <Field label={`Custom ${colorOffsetPercent(value)}%`}>
+          <Slider
+            min={0}
+            max={99}
+            step={1}
+            value={Math.min(99, colorOffsetPercent(value))}
+            onChange={(pct) => onChange(colorOffsetFromPercent(pct))}
+            label={(pct) => `${pct}%`}
+          />
+        </Field>
+      )}
+    </Stack>
+  );
+}
+
+function MovementFields({
+  value,
+  chase = false,
+  onChange,
+}: {
+  value: number;
+  chase?: boolean;
+  onChange: (next: number) => void;
+}) {
+  return (
+    <Field label="Movement">
+      <SearchableSelect
+        value={String(value & 0xff)}
+        allowEmpty={false}
+        onChange={(v) => onChange(Number(v) & 0xff)}
+        options={movementOptions(value, chase)}
+      />
+    </Field>
+  );
+}
+
+function CycleTimeFields({
+  mode,
+  period,
+  onChange,
+}: {
+  mode: number;
+  period: number;
+  onChange: (next: number) => void;
+}) {
+  if (movementIsFlicker(mode)) return null;
+  const pp = period & 0xff;
+  const linked = cycleTimeIsLinked(pp);
+  const invalid = pp === 0x00;
+  const constant = pp === 0xff;
+  const ms = cycleTimeUsesMs(mode);
+  const seconds = cycleTimeSeconds(mode, pp);
+
+  if (linked || invalid || constant) {
+    return (
+      <Field label="Cycle time">
+        <Text size="sm">{cycleTimeLabel(mode, pp)}</Text>
+      </Field>
+    );
+  }
+
+  if (ms) {
+    return (
+      <Field label="Cycle time (ms)">
+        <TextInput
+          type="number"
+          min={2}
+          max={254}
+          step={2}
+          value={pp * 2}
+          onChange={(e) => {
+            const nextMs = parseInt(e.currentTarget.value, 10);
+            if (!Number.isFinite(nextMs)) return;
+            onChange(Math.max(1, Math.min(0x7f, Math.round(nextMs / 2))));
+          }}
+        />
+      </Field>
+    );
+  }
+
+  return (
+    <Field label="Cycle time (s)">
+      <TextInput
+        type="number"
+        min={0.2}
+        max={25.4}
+        step={0.2}
+        value={seconds == null ? '' : seconds.toFixed(1)}
+        onChange={(e) => {
+          const next = parseFloat(e.currentTarget.value);
+          if (!Number.isFinite(next)) return;
+          onChange(cycleTimeFromSeconds(next));
+        }}
+      />
+    </Field>
+  );
+}
+
+function MixFloorFields({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  if (mixFloorIsLinked(value)) {
+    return (
+      <Field label="Mix floor">
+        <Text size="sm">{mixFloorLabel(value)}</Text>
+      </Field>
+    );
+  }
+  return (
+    <Field label="Mix floor">
+      <TextInput
+        type="number"
+        min={0}
+        max={127}
+        value={value & 0x7f}
+        onChange={(e) => {
+          const next = parseInt(e.currentTarget.value, 10);
+          if (!Number.isFinite(next)) return;
+          onChange(Math.max(0, Math.min(0x7f, next)));
+        }}
+      />
+    </Field>
+  );
+}
+
+function OscAdvancedBits() {
+  return (
+    <Text size="xs" c="dimmed">
+      Movement bits: 0–3 waveform, 10 skew, 20 period in 1 ms steps, 40 reverse, 80 run once.
+    </Text>
+  );
+}
+
 function RampTailFields({
   tail,
   onChange,
@@ -128,7 +341,8 @@ function RampTailFields({
   onChange: (tail: number[]) => void;
 }) {
   const parsed = parseRampTail(tail);
-  const hex = tail.map((b) => (b & 0xff).toString(16).toUpperCase().padStart(2, '0')).join(' ');
+  const hex = tail.map((b) => hexByte(b)).join(' ');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const patch = (next: Partial<ParsedRampTail>) => {
     if (!parsed) return;
     onChange(buildRampTail({ ...parsed, ...next }));
@@ -153,65 +367,90 @@ function RampTailFields({
 
   return (
     <Stack gap="sm">
-      <SimpleGrid cols={{ base: 1, sm: 3 }}>
-        <Field label="Fade rate">
-          <SearchableSelect
-            value={String(parsed.fxRate)}
-            allowEmpty={false}
-            onChange={(v) => patch({ fxRate: Number(v) & 0xff })}
-            options={rampTailByteOptions(RAMP_FX_RATE_BYTES, parsed.fxRate, rampFxRateLabel)}
-          />
-        </Field>
-        <Field label="Oscillator mode">
-          <SearchableSelect
-            value={String(parsed.oscMode)}
-            allowEmpty={false}
-            onChange={(v) => patch({ oscMode: Number(v) & 0xff })}
-            options={rampTailByteOptions(RAMP_OSC_MODE_BYTES, parsed.oscMode, rampOscModeLabel)}
-          />
-        </Field>
-        <Field label="Oscillator value">
-          <SearchableSelect
-            value={String(parsed.oscValue)}
-            allowEmpty={false}
-            onChange={(v) => patch({ oscValue: Number(v) & 0xff })}
-            options={rampTailByteOptions(RAMP_OSC_VALUE_BYTES, parsed.oscValue, rampOscValueLabel)}
-          />
-        </Field>
-      </SimpleGrid>
-      <SimpleGrid cols={{ base: 1, sm: 3 }}>
-        <Field label="Fade rate byte">
-          <TextInput
-            type="number"
-            min={0}
-            max={255}
-            value={parsed.fxRate}
-            onChange={(e) => patch({ fxRate: Math.max(0, Math.min(255, parseInt(e.currentTarget.value, 10) || 0)) })}
-          />
-        </Field>
-        <Field label="Oscillator mode byte">
-          <TextInput
-            type="number"
-            min={0}
-            max={255}
-            value={parsed.oscMode}
-            onChange={(e) => patch({ oscMode: Math.max(0, Math.min(255, parseInt(e.currentTarget.value, 10) || 0)) })}
-          />
-        </Field>
-        <Field label="Oscillator value byte">
-          <TextInput
-            type="number"
-            min={0}
-            max={255}
-            value={parsed.oscValue}
-            onChange={(e) => patch({ oscValue: Math.max(0, Math.min(255, parseInt(e.currentTarget.value, 10) || 0)) })}
-          />
-        </Field>
+      <SimpleGrid cols={{ base: 1, sm: movementIsFlicker(parsed.oscMode) ? 2 : 3 }}>
+        <ColorOffsetFields key={parsed.colorOffset} value={parsed.colorOffset} onChange={(colorOffset) => patch({ colorOffset })} />
+        <MovementFields value={parsed.oscMode} onChange={(oscMode) => patch({ oscMode })} />
+        <CycleTimeFields
+          mode={parsed.oscMode}
+          period={parsed.oscPeriod}
+          onChange={(oscPeriod) => patch({ oscPeriod })}
+        />
       </SimpleGrid>
       <Text size="xs" c="dimmed">
-        {hex} · fx_rate {rampFxRateValue(parsed.fxRate)} · osc3_mode {rampOscModeLabel(parsed.oscMode).split(' — ')[1]} {rampOscValueLabel(parsed.oscValue).split(' — ')[1]}
-        {parsed.order === 'd1-d0' ? ' · captured order D1 then D0' : ' · captured order D0 then D1'}
+        Color offset shifts two of the outer LEDs. Movement and cycle time set how the two colors mix.
       </Text>
+      <Button size="compact-xs" variant="default" onClick={() => setAdvancedOpen((v) => !v)}>
+        {advancedOpen ? 'Hide advanced' : 'Advanced'}
+      </Button>
+      <Collapse expanded={advancedOpen}>
+        <Stack gap="sm">
+          <SimpleGrid cols={{ base: 1, sm: 3 }}>
+            <Field label="Color offset byte">
+              <HexByteInput value={parsed.colorOffset} onChange={(colorOffset) => patch({ colorOffset })} />
+            </Field>
+            <Field label="Movement byte">
+              <HexByteInput value={parsed.oscMode} onChange={(oscMode) => patch({ oscMode })} />
+            </Field>
+            <Field label="Cycle time byte">
+              <HexByteInput value={parsed.oscPeriod} onChange={(oscPeriod) => patch({ oscPeriod })} />
+            </Field>
+          </SimpleGrid>
+          <Text size="xs" c="dimmed">
+            {hex}
+            {parsed.order === 'd1-d0' ? ' · captured order D1 then D0' : ' · captured order D0 then D1'}
+          </Text>
+          <OscAdvancedBits />
+        </Stack>
+      </Collapse>
+    </Stack>
+  );
+}
+
+function ChaseOscFields({
+  mode,
+  period,
+  min,
+  onChange,
+}: {
+  mode: number;
+  period: number;
+  min: number;
+  onChange: (patch: { chaseOscMode?: number; chaseOscPeriod?: number; chaseOscMin?: number }) => void;
+}) {
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  return (
+    <Stack gap="sm">
+      <SimpleGrid cols={{ base: 1, sm: movementIsFlicker(mode) ? 2 : 3 }}>
+        <MovementFields chase value={mode} onChange={(chaseOscMode) => onChange({ chaseOscMode })} />
+        <CycleTimeFields
+          mode={mode}
+          period={period}
+          onChange={(chaseOscPeriod) => onChange({ chaseOscPeriod })}
+        />
+        <MixFloorFields value={min} onChange={(chaseOscMin) => onChange({ chaseOscMin })} />
+      </SimpleGrid>
+      <Button size="compact-xs" variant="default" onClick={() => setAdvancedOpen((v) => !v)}>
+        {advancedOpen ? 'Hide advanced' : 'Advanced'}
+      </Button>
+      <Collapse expanded={advancedOpen}>
+        <Stack gap="sm">
+          <SimpleGrid cols={{ base: 1, sm: 3 }}>
+            <Field label="Movement byte">
+              <HexByteInput value={mode} onChange={(chaseOscMode) => onChange({ chaseOscMode })} />
+            </Field>
+            <Field label="Cycle time byte">
+              <HexByteInput value={period} onChange={(chaseOscPeriod) => onChange({ chaseOscPeriod })} />
+            </Field>
+            <Field label="Mix floor byte">
+              <HexByteInput value={min} onChange={(chaseOscMin) => onChange({ chaseOscMin })} />
+            </Field>
+          </SimpleGrid>
+          <Text size="xs" c="dimmed">
+            {`D2 46 ${hexByte(mode)} ${hexByte(period)} ${hexByte(min)}`}
+          </Text>
+          <OscAdvancedBits />
+        </Stack>
+      </Collapse>
     </Stack>
   );
 }
@@ -398,7 +637,7 @@ export function WandLabShowEffectFields({
             </Field>
           )}
           <Text size="xs" c="dimmed">
-            Palette colors, then 58 F4 48 82, then fade rate and oscillator. Add 30 7B when the picture walks around the band.
+            Palette colors, then 58 F4 48 82, then color offset, movement, and cycle time. Add 30 7B when the picture walks around the band.
           </Text>
         </Stack>
       )}
@@ -442,17 +681,12 @@ export function WandLabShowEffectFields({
             />
           </Field>
           {form.chaseBrightness === 'hold' && (
-            <SimpleGrid cols={{ base: 3, sm: 3 }}>
-              <Field label="Osc mode">
-                <TextInput type="number" min={0} max={255} value={form.chaseOscMode} onChange={(e) => onChange({ chaseOscMode: parseInt(e.target.value, 10) || 0 })} />
-              </Field>
-              <Field label="Osc period">
-                <TextInput type="number" min={0} max={255} value={form.chaseOscPeriod} onChange={(e) => onChange({ chaseOscPeriod: parseInt(e.target.value, 10) || 0 })} />
-              </Field>
-              <Field label="Osc minimum">
-                <TextInput type="number" min={0} max={255} value={form.chaseOscMin} onChange={(e) => onChange({ chaseOscMin: parseInt(e.target.value, 10) || 0 })} />
-              </Field>
-            </SimpleGrid>
+            <ChaseOscFields
+              mode={form.chaseOscMode}
+              period={form.chaseOscPeriod}
+              min={form.chaseOscMin}
+              onChange={onChange}
+            />
           )}
           <Text size="xs" c="dimmed">
             30 rotates all five LEDs, including the center. D0 37 F4 alone breathes; adding D2 46 holds brightness.
