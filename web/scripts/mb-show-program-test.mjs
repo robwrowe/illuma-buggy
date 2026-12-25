@@ -22,9 +22,16 @@ import {
   parseHexBytes,
   wrapShowPacket,
   buildShowProgramsFromSteps,
+  buildRampTail,
+  parseRampTail,
 } from '../src/lib/ble/mbShowProgram.ts';
 import { mbPaletteOptions } from '../src/lib/ble/mbConstants.ts';
-import { decodeShowPaste } from '../src/lib/ble/mbShowDecode.ts';
+import { decodeShowPaste, decodeShowPacket } from '../src/lib/ble/mbShowDecode.ts';
+import { splitShowInstructions } from '../src/lib/ble/mbInstructions.ts';
+import { disneyPayload, hexToBytes } from '../src/lib/ble/e9Decode.ts';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 let failed = 0;
 
@@ -284,7 +291,86 @@ const splitPrograms = buildShowProgramsFromSteps([
   { showType: 'solid', palette: 0x15, mask: 'all' },
   { showType: 'twinkle', twinkleChance: 0x19, twinkleFade: 0x02 },
 ], { programLimit: 11 });
-assert(splitPrograms.length === 2, 'solid + twinkle split when over the CC program budget');
+assert(splitPrograms.length === 1, 'solid + twinkle stay in one show packet');
+
+const dualRgb = buildShowProgram({
+  ...DEFAULT_SHOW_INPUT,
+  showType: 'dual',
+  colorMode: 'rgb',
+  fadeA: { r: 0x00, g: 0x6f, b: 0x66 },
+  fadeB: { r: 0x7f, g: 0x00, b: 0x40 },
+});
+assert(dualRgb.includes(0x78), 'dual exact RGB appends layout 78');
+
+const builtin8bRgb = buildShowProgram({
+  ...DEFAULT_SHOW_INPUT,
+  showType: 'builtin',
+  builtinId: 0x8b,
+  colorMode: 'rgb',
+  builtinRgbA: { r: 0x00, g: 0x6f, b: 0x66 },
+  builtinRgbB: { r: 0x7f, g: 0x00, b: 0x40 },
+});
+assert(builtin8bRgb.includes(0x78), 'built-in 8B exact RGB inserts layout 78');
+
+const sequence = buildShowProgramsFromSteps([
+  { showType: 'solid', palette: 0x15, mask: 'all' },
+  { showType: 'solid', palette: 0x04, mask: 'all', waitBeforeMs: 1000 },
+]);
+assert(sequence.length === 1, 'sequence stays one show packet');
+assert(sequence[0].includes(0xfa), 'sequence inserts a 1.0 s wait between steps');
+
+const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const codes284 = JSON.parse(readFileSync(join(fixturesDir, 'mb-test-codes-284.json'), 'utf8'));
+const vectors418 = JSON.parse(readFileSync(join(fixturesDir, 'mb-decode-vectors.json'), 'utf8'));
+
+function programHex(bytes) {
+  return bytes.map((b) => (b & 0xff).toString(16).toUpperCase().padStart(2, '0')).join('');
+}
+
+function checkFixtureSet(rows, label, instructionHex) {
+  let splitFail = 0;
+  let rebuildFail = 0;
+  let multi = 0;
+  for (const row of rows) {
+    const payload = disneyPayload(hexToBytes(row.payload));
+    const decoded = decodeShowPacket(payload);
+    const want = instructionHex(row);
+    const got = decoded.instructions.map((ins) => ins.hex);
+    if (got.join('|') !== want.join('|')) splitFail += 1;
+    const rebuilt = buildShowProgramsFromSteps(decoded.steps, {
+      partyProgramPrefix: decoded.partyProgramPrefix,
+      partyHex: decoded.partyHex,
+    });
+    if (rebuilt.length !== 1) multi += 1;
+    if (rebuilt.length !== 1 || programHex(rebuilt[0]) !== programHex(decoded.program)) rebuildFail += 1;
+  }
+  assert(splitFail === 0, `${label} instruction split matches fixture (${rows.length} codes)`);
+  assert(rebuildFail === 0, `${label} decode then rebuild is byte-identical`);
+  assert(multi === 0, `${label} rebuild stays one packet`);
+}
+
+checkFixtureSet(codes284, '284 supplied codes', (row) => row.instructions);
+checkFixtureSet(vectors418, '418 unique captures', (row) => row.instructions.map((ins) => ins.hex));
+
+function rampTailParses(rows, label) {
+  let fail = 0;
+  let ramps = 0;
+  for (const row of rows) {
+    const decoded = decodeShowPacket(disneyPayload(hexToBytes(row.payload)));
+    if (decoded.steps[0]?.showType !== 'ramp') continue;
+    ramps += 1;
+    if (!parseRampTail(decoded.steps[0].rampTail)) fail += 1;
+  }
+  assert(ramps > 0 && fail === 0, `${label} ramp tails parse into fade rate and oscillator (${ramps} ramps)`);
+}
+rampTailParses(codes284, '284 supplied codes');
+rampTailParses(vectors418, '418 unique captures');
+
+const row236 = codes284.find((row) => row.row === 236);
+const decoded236 = decodeShowPaste(row236.payload);
+assert(decoded236.packets[0].instructions.map((ins) => ins.hex).join(' ') === '0FBDB6BDBDB6 7AEC 5C0729152915 48AB B0', 'row 236 instruction split');
+assert(decoded236.steps.length === 1 && decoded236.steps[0].showType === 'instructions', 'row 236 keeps the captured instruction list');
+assert(splitShowInstructions(hexToBytes(row236.program)).length === 5, 'row 236 has five instructions');
 
 const decodedSpin = decodeShowPaste('83 01 E0 00 E9 0A 00 09 28 06 FF 00 00 00 00 FF\n83 01 E1 00 E9 10 00 09 D0 0E 7F D0 3E 0F D1 4D F0 20 58 0D 48 AD');
 assert(decodedSpin.steps.length === 1 && decodedSpin.steps[0].showType === 'spin', 'decode merges custom gradient setup into spin');
@@ -316,6 +402,9 @@ assert(yellowCircle.steps.length === 1 && yellowCircle.steps[0].showType === 'ra
 assert(yellowCircle.notes.length === 0, 'yellow outer circle has no unrecognized bytes');
 assert(bytesEq(yellowCircle.steps[0].rampColors, parseHexBytes('515D')), 'yellow outer circle keeps raw color bytes 51 5D');
 assert(bytesEq(yellowCircle.steps[0].rampTail, parseHexBytes('D06500D14657FF')), 'yellow outer circle keeps D0/D1 tail');
+const yellowTail = parseRampTail(yellowCircle.steps[0].rampTail);
+assert(yellowTail?.order === 'd0-d1' && yellowTail.fxRate === 0x00 && yellowTail.oscMode === 0x57 && yellowTail.oscValue === 0xff, 'yellow outer circle tail parses as fade rate and oscillator');
+assert(bytesEq(buildRampTail({ ...yellowTail, fxRate: 0x0a }), parseHexBytes('D0650AD14657FF')), 'changing fade rate keeps D0-then-D1 order');
 assert(yellowCircle.steps[0].rampRotate && yellowCircle.steps[0].chaseStepTime === 0x00, 'yellow outer circle keeps 30 7B 00');
 assert(yellowCircle.steps[0].vibration === 0, 'yellow outer circle keeps B0');
 assert(yellowCircle.packets[0].v1 === 0x4c, 'yellow outer circle keeps v1 4C');
@@ -332,6 +421,9 @@ assert(hex(yellowBuilt) === 'E100E914004C0F515D58F44882D06500D14657FF307B00B0', 
 const innerOuterFade = decodeShowPaste('8301E100E91100440F514258F44882D146050FD06500B0');
 assert(innerOuterFade.steps.length === 1 && innerOuterFade.steps[0].showType === 'ramp', 'decode inner/outer fade as one ramp effect');
 assert(!innerOuterFade.steps[0].rampRotate, 'inner/outer fade has no rotate');
+const fadeTail = parseRampTail(innerOuterFade.steps[0].rampTail);
+assert(fadeTail?.order === 'd1-d0' && fadeTail.fxRate === 0x00 && fadeTail.oscMode === 0x05 && fadeTail.oscValue === 0x0f, 'inner/outer fade tail parses as oscillator then fade rate');
+assert(bytesEq(buildRampTail({ ...fadeTail, oscMode: 0x02 }), parseHexBytes('D146020FD06500')), 'changing oscillator mode keeps D1-then-D0 order');
 const fadeBuilt = wrapShowPacket({
   marker: 0xe1,
   cc: 'off',

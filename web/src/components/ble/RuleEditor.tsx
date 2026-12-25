@@ -116,6 +116,8 @@ const LEAF_TYPE_OPTS = [
   { value: 'bits', label: 'bits' },
   { value: 'byteCompare', label: 'byteCompare' },
   { value: 'bytesAtOffset', label: 'bytesAtOffset' },
+  { value: 'containsInstruction', label: 'contains instruction' },
+  { value: 'instructionCount', label: 'instruction count' },
 ];
 
 const TARGET_KIND_OPTS = [
@@ -816,6 +818,45 @@ function ConditionLeafEditor({ node, onChange, onDelete, onDuplicate, onPasteAft
             allowEmpty={false}
           />
         </Stack>
+      )}
+      {node.type === 'containsInstruction' && (
+        <Group gap="xs" grow>
+          <SearchableSelect
+            label="Op"
+            size="xs"
+            value={node.op || 'eq'}
+            onChange={(op) => set({ op })}
+            options={[{ value: 'eq', label: 'eq' }, { value: 'neq', label: 'neq' }]}
+            allowEmpty={false}
+          />
+          <TextInput
+            label="Instruction prefix (hex)"
+            size="xs"
+            value={node.value || ''}
+            onChange={(e) => set({ value: e.target.value.replace(/[^0-9a-fA-F]/g, '') })}
+            placeholder="48AB"
+            styles={{ input: { fontFamily: 'monospace', fontSize: 12 } }}
+          />
+        </Group>
+      )}
+      {node.type === 'instructionCount' && (
+        <Group gap="xs" grow>
+          <SearchableSelect
+            label="Op"
+            size="xs"
+            value={node.op || 'eq'}
+            onChange={(op) => set({ op })}
+            options={CMP_OP_OPTS}
+            allowEmpty={false}
+          />
+          <TextInput
+            label="Count"
+            size="xs"
+            type="number"
+            value={String(node.value ?? 0)}
+            onChange={(e) => set({ value: Number(e.target.value) || 0 })}
+          />
+        </Group>
       )}
       {node.type === 'bytesAtOffset' && (
         <Stack gap="xs">
@@ -3790,6 +3831,7 @@ function LivePreview({
               bytes[tOff],
               selectedRule.timing.cooldownSec ?? 2,
               modelFor(selectedRule),
+              tOff > 0 ? bytes[tOff - 1] : 0,
             );
           }
         }
@@ -3860,6 +3902,7 @@ function LivePreview({
             bytes[tOff],
             first.timing.cooldownSec ?? 2,
             modelFor(first),
+            tOff > 0 ? bytes[tOff - 1] : 0,
           );
         }
       }

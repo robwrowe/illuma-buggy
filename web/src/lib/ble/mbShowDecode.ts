@@ -3,11 +3,13 @@
  * Uses the same findings encodings as mbShowProgram.ts.
  */
 import { disneyPayload, hexToBytes } from './e9Decode';
+import { describeShowProgram, splitShowInstructions, type ShowInstruction } from './mbInstructions';
 import { walkTlv } from './mbTlv';
 import {
   DEFAULT_SHOW_INPUT,
   LED_MASKS,
   SHOW_TYPES,
+  buildShowProgramsFromSteps,
   builtinNeedsColors,
   builtinNeedsGradient,
   bytesToSpacedHex,
@@ -37,6 +39,9 @@ export interface DecodedShowPacket {
   partyProgramPrefix: boolean;
   v0: number;
   v1: number;
+  program: number[];
+  instructions: ShowInstruction[];
+  sentence: string;
   steps: DecodedShowStep[];
   notes: string[];
 }
@@ -250,16 +255,19 @@ function matchTwinkle(prog: number[], i: number): { step: DecodedShowStep; next:
   let twinkleAltColor = DEFAULT_SHOW_INPUT.twinkleAltColor;
   let twinkleAlternate = false;
   let twinkleRgb = DEFAULT_SHOW_INPUT.twinkleRgb;
+  let twinkleRaw: number[] = [];
   if (startsWith(prog, i, [0xd2, 0x55]) && prog[i + 4] != null) {
     colorMode = 'rgb';
     twinkleRgb = rgb7FromBytes(prog[i + 2], prog[i + 3], prog[i + 4]);
     cursor = i + 5;
   } else if (prog[i] === 0x0f && prog[i + 5] != null) {
-    const slots = prog.slice(i + 1, i + 6).map((b) => b & 0x1f);
+    const raw = prog.slice(i + 1, i + 6).map((b) => b & 0xff);
+    const slots = raw.map((b) => b & 0x1f);
     twinkleColor = slots[0];
     twinkleAltColor = slots[1];
     twinkleAlternate = slots.some((p) => p !== slots[0]);
     cursor = i + 6;
+    twinkleRaw = raw;
   } else {
     return null;
   }
@@ -275,6 +283,7 @@ function matchTwinkle(prog: number[], i: number): { step: DecodedShowStep; next:
       twinkleRgb,
       twinkleChance: prog[cursor + 1] & 0xff,
       twinkleFade: prog[cursor + 2] & 0xff,
+      twinkleRaw,
       vibration: vib.vibration,
     }),
     next: vib.next,
@@ -352,8 +361,9 @@ function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next:
         });
       }
       if (startsWith(prog, i, [0xd5, 0x55]) && prog[i + 7] != null) {
+        const layout = prog[i + 8] === 0x78 ? 1 : 0;
         setupGuesses.push({
-          len: 8,
+          len: 8 + layout,
           colorMode: 'rgb',
           rgbA: rgb7FromBytes(prog[i + 2], prog[i + 3], prog[i + 4]),
           rgbB: rgb7FromBytes(prog[i + 5], prog[i + 6], prog[i + 7]),
@@ -475,10 +485,11 @@ function matchChase(prog: number[], i: number): { step: DecodedShowStep; next: n
       cursor += 5;
     }
   }
-  const pals = [prog[i + 1] & 0x1f];
+  const fiveRaw = prog.slice(i + 1, i + 1 + count).map((b) => b & 0xff);
+  const pals = [fiveRaw[0] & 0x1f];
   let fiveHighBits = false;
   for (let n = 1; n < count; n += 1) {
-    const raw = prog[i + 1 + n] ?? 0;
+    const raw = fiveRaw[n] ?? 0;
     if (raw > 0x1f) fiveHighBits = true;
     pals.push(raw & 0x1f);
   }
@@ -491,6 +502,7 @@ function matchChase(prog: number[], i: number): { step: DecodedShowStep; next: n
       fiveCount: count as 1 | 2 | 3 | 4 | 5,
       five: { c: pals[0], tr: pals[1], br: pals[2], bl: pals[3], tl: pals[4] },
       fiveHighBits,
+      fiveRaw,
       dualCenter: pals[0],
       dualRing: pals[1],
       chaseDir,
@@ -534,7 +546,8 @@ function matchSimple(prog: number[], i: number): { step: DecodedShowStep; next: 
     };
   }
   if (startsWith(prog, i, [0xd5, 0x55]) && prog[i + 7] != null) {
-    const vib = takeVibration(prog, i + 8);
+    const layout = prog[i + 8] === 0x78 ? 1 : 0;
+    const vib = takeVibration(prog, i + 8 + layout);
     return {
       step: step({
         showType: 'dual',
@@ -561,10 +574,11 @@ function matchSimple(prog: number[], i: number): { step: DecodedShowStep; next: 
   if (prog[i] === 0x0f && prog[i + 1] != null) {
     const count = Math.max(1, Math.min(5, (prog[i + 1] >> 5) & 0x07 || 1));
     if (prog[i + count] == null) return null;
-    const pals = [prog[i + 1] & 0x1f];
+    const fiveRaw = prog.slice(i + 1, i + 1 + count).map((b) => b & 0xff);
+    const pals = [fiveRaw[0] & 0x1f];
     let fiveHighBits = false;
     for (let n = 1; n < count; n += 1) {
-      const raw = prog[i + 1 + n] ?? 0;
+      const raw = fiveRaw[n] ?? 0;
       if (raw > 0x1f) fiveHighBits = true;
       pals.push(raw & 0x1f);
     }
@@ -578,6 +592,7 @@ function matchSimple(prog: number[], i: number): { step: DecodedShowStep; next: 
           dualCenter: pals[0],
           dualRing: pals[1],
           fiveHighBits,
+          fiveRaw,
           vibration: vib.vibration,
         }),
         next: vib.next,
@@ -590,6 +605,7 @@ function matchSimple(prog: number[], i: number): { step: DecodedShowStep; next: 
         fiveCount: count as 1 | 2 | 3 | 4 | 5,
         five: { c: pals[0], tr: pals[1], br: pals[2], bl: pals[3], tl: pals[4] },
         fiveHighBits,
+        fiveRaw,
         vibration: vib.vibration,
       }),
       next: vib.next,
@@ -622,7 +638,7 @@ function matchSimple(prog: number[], i: number): { step: DecodedShowStep; next: 
   return null;
 }
 
-export function decodeShowProgram(program: number[]): { steps: DecodedShowStep[]; partyProgramPrefix: boolean; partyHex: string; notes: string[] } {
+function decodeShowProgramTemplates(program: number[]): { steps: DecodedShowStep[]; partyProgramPrefix: boolean; partyHex: string; notes: string[] } {
   const prog = (program || []).map((b) => b & 0xff);
   const notes: string[] = [];
   let i = 0;
@@ -668,6 +684,37 @@ export function decodeShowProgram(program: number[]): { steps: DecodedShowStep[]
   return { steps, partyProgramPrefix, partyHex, notes };
 }
 
+function rebuildDecodedProgram(decoded: { steps: DecodedShowStep[]; partyProgramPrefix: boolean; partyHex: string }) {
+  const programs = buildShowProgramsFromSteps(decoded.steps, {
+    partyProgramPrefix: decoded.partyProgramPrefix,
+    partyHex: decoded.partyHex,
+  });
+  const showPrograms = programs.filter((prog) => prog[0] !== 0x28);
+  if (!showPrograms.length) return programs[0] || [];
+  return showPrograms.length === 1 ? showPrograms[0] : showPrograms.flat();
+}
+
+function instructionStep(program: number[]): DecodedShowStep {
+  return step({
+    showType: 'instructions',
+    customProgram: program,
+    customHex: bytesToSpacedHex(program),
+  });
+}
+
+export function decodeShowProgram(program: number[]): { steps: DecodedShowStep[]; partyProgramPrefix: boolean; partyHex: string; notes: string[] } {
+  const prog = (program || []).map((b) => b & 0xff);
+  const templated = decodeShowProgramTemplates(prog);
+  const rebuilt = rebuildDecodedProgram(templated);
+  if (bytesEq(rebuilt, prog)) return templated;
+  return {
+    steps: [instructionStep(prog)],
+    partyProgramPrefix: prog[0] === 0x32 && prog.length >= 5,
+    partyHex: prog[0] === 0x32 && prog.length >= 5 ? prog.slice(1, 5).map(hexByte).join('') : '',
+    notes: ['Template rebuild would change bytes; showing the captured instruction list.'],
+  };
+}
+
 function splitPastePackets(raw: string): number[][] {
   const text = String(raw || '').trim();
   if (!text) return [];
@@ -693,10 +740,12 @@ export function decodeShowPacket(payload: number[]): DecodedShowPacket {
   let v1 = 0x09;
   let steps: DecodedShowStep[] = [];
   let partyProgramPrefix = false;
+  let program: number[] = [];
   if (e9 && e9.body.length >= 2) {
     v0 = e9.body[0] & 0xff;
     v1 = e9.body[1] & 0xff;
-    const decoded = decodeShowProgram(e9.body.slice(2));
+    program = e9.body.slice(2).map((b) => b & 0xff);
+    const decoded = decodeShowProgram(program);
     steps = decoded.steps;
     partyProgramPrefix = decoded.partyProgramPrefix;
     if (decoded.partyHex) {
@@ -714,6 +763,9 @@ export function decodeShowPacket(payload: number[]): DecodedShowPacket {
     partyProgramPrefix,
     v0,
     v1,
+    program,
+    instructions: splitShowInstructions(program),
+    sentence: program.length ? describeShowProgram(program, v0, v1) : '',
     steps,
     notes,
   };

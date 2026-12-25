@@ -15,7 +15,8 @@ import { SearchableSelect } from '../shared/SearchableSelect';
 import { generateId } from '../../lib/utils';
 import { bytesToHex, parseHexToBytes, startShow } from '../../lib/ble/wandSimClient';
 import { useWandLabUiState } from '../../lib/ble/wandLabUiState';
-import { decodeShowPaste } from '../../lib/ble/mbShowDecode';
+import { decodeShowPaste, type DecodedShowPacket } from '../../lib/ble/mbShowDecode';
+import { splitShowInstructions } from '../../lib/ble/mbInstructions';
 import { WandLabShowEffectFields } from './WandLabShowEffectFields';
 import {
   CC_MODES,
@@ -39,6 +40,7 @@ import {
   normalizeMagicBands,
   packetBudget,
   parseHexBytes,
+  showProgramTooLong,
   resetGroupsPacket,
   setPartyPacket,
   showStepInput,
@@ -114,6 +116,7 @@ export function WandLabShowBuilderTab({
   const [customHex, setCustomHex] = useWandLabUiState('show.customHex', '');
   const [decodePaste, setDecodePaste] = useState('');
   const [decodeNotes, setDecodeNotes] = useState<string[]>([]);
+  const [decodedPackets, setDecodedPackets] = useState<DecodedShowPacket[]>([]);
   const [draftName, setDraftName] = useState('');
   const [draftLong, setDraftLong] = useState('');
   const [draftAdv, setDraftAdv] = useState('');
@@ -142,7 +145,15 @@ export function WandLabShowBuilderTab({
   const patchStep = (id: string, patch: Partial<ShowBuildInput> & { customHex?: string }) => {
     setSteps(steps.map((step) => {
       if (step.id !== id) return step;
-      const next = makeShowStep({ ...step, ...patch, customHex: patch.customHex ?? step.customHex });
+      const colorEdited = ['palette', 'mask', 'dualCenter', 'dualRing', 'five', 'fiveCount', 'twinkleColor', 'twinkleAltColor', 'twinkleAlternate']
+        .some((key) => key in patch);
+      const next = makeShowStep({
+        ...step,
+        ...patch,
+        fiveRaw: colorEdited ? [] : (patch.fiveRaw ?? step.fiveRaw),
+        twinkleRaw: colorEdited ? [] : (patch.twinkleRaw ?? step.twinkleRaw),
+        customHex: patch.customHex ?? step.customHex,
+      });
       return { ...next, id: step.id };
     }));
   };
@@ -157,14 +168,17 @@ export function WandLabShowBuilderTab({
   const partyHex = targetParty || selectedBand?.party || '';
   const stepInputs = steps.map((step) => showStepInput({
     ...step,
-    customProgram: step.showType === 'custom' ? parseHexToBytes(step.customHex) : (step.customProgram || []),
+    customProgram: (step.showType === 'custom' || step.showType === 'instructions')
+      ? parseHexToBytes(step.customHex)
+      : (step.customProgram || []),
     partyHex,
   }));
   const programs = buildShowProgramsFromSteps(stepInputs, {
-    programLimit: cc !== 'off' ? 11 : 18,
+    programLimit: 18,
     partyProgramPrefix: partyPrefix && targetMode === 'party',
     partyHex,
   });
+  const tooLong = showProgramTooLong(programs);
   const program = programs[programs.length - 1] || [];
   const showType = steps[steps.length - 1]?.showType || 'solid';
   const target = {
@@ -176,14 +190,14 @@ export function WandLabShowBuilderTab({
   };
   const packets = programs.map((prog, i) => wrapShowPacket({
     marker: programs.length > 1 ? nextMarkerN(marker, i) : marker,
-    cc,
+    cc: 'off',
     target,
     v0,
     v1,
     program: prog,
   }));
   const payload = packets[packets.length - 1] || [];
-  const budgets = packets.map((pkt, i) => packetBudget(pkt, programs[i].length, cc !== 'off'));
+  const budgets = packets.map((pkt, i) => packetBudget(pkt, programs[i].length, false));
   const wled = closeEnoughWled(showType, program);
   const fullHex = packets.map((pkt) => `83 01 ${bytesToSpacedHex(pkt)}`).join('\n');
 
@@ -206,10 +220,12 @@ export function WandLabShowBuilderTab({
   const sendShowBurst = async () => {
     const ip = (simIp || '').trim();
     if (!ip) { onStatus('Set simulator IP first'); return; }
+    if (tooLong) { onStatus('Too long, remove a step'); return; }
     if (!packets.length) { onStatus('No bytes to send'); return; }
     try {
-      const body = packets.map((pkt, i) => {
-        const hold = i === packets.length - 1 ? 2000 : 1500;
+      const burstPackets = cc !== 'off' ? [buildWakePacket(marker, cc), ...packets] : packets;
+      const body = burstPackets.map((pkt, i) => {
+        const hold = i === burstPackets.length - 1 ? 2000 : 1500;
         return `${hold} 8301${bytesToHex(pkt)}`;
       }).join('\n');
       await startShow(ip, body);
@@ -223,11 +239,16 @@ export function WandLabShowBuilderTab({
   };
 
   const sendShowPackets = async () => {
+    if (tooLong) { onStatus('Too long, remove a step'); return; }
+    if (cc !== 'off') {
+      const woke = await onSend(buildWakePacket(marker, cc));
+      if (!woke) return;
+    }
     for (let i = 0; i < packets.length; i += 1) {
       const ok = await onSend(packets[i]);
       if (!ok) return;
     }
-    if (autoRotate) setMarker(nextMarkerN(marker, packets.length));
+    if (autoRotate) setMarker(nextMarkerN(marker, packets.length + (cc !== 'off' ? 1 : 0)));
   };
 
   const applyRecipe = (id: string) => {
@@ -258,9 +279,11 @@ export function WandLabShowBuilderTab({
     const decoded = decodeShowPaste(decodePaste);
     if (decoded.error) {
       setDecodeNotes([decoded.error]);
+      setDecodedPackets([]);
       onStatus(decoded.error);
       return;
     }
+    setDecodedPackets(decoded.packets);
     const first = decoded.packets[0];
     if (first?.marker != null) setMarker(first.marker);
     if (first) {
@@ -355,7 +378,46 @@ export function WandLabShowBuilderTab({
         Send the black stop once.
       </Text>
 
-      <Accordion multiple defaultValue={['packet', 'show', 'bands']}>
+      <Accordion multiple defaultValue={['decode', 'packet', 'show', 'bands']}>
+        <Accordion.Item value="decode">
+          <Accordion.Control>Decode</Accordion.Control>
+          <Accordion.Panel>
+            <Field label="Decode hex">
+              <Textarea
+                minRows={2}
+                autosize
+                value={decodePaste}
+                onChange={(e) => setDecodePaste(e.currentTarget.value)}
+                placeholder="Paste one or more packets, with or without 83 01"
+              />
+            </Field>
+            <Button size="xs" variant="light" onClick={applyDecodedPaste} mb="sm">
+              Decode into builder
+            </Button>
+            {decodeNotes.length > 0 && (
+              <Stack gap={2} mb="sm">
+                {decodeNotes.map((note) => (
+                  <Text key={note} size="xs" c="dimmed">{note}</Text>
+                ))}
+              </Stack>
+            )}
+            {decodedPackets.map((pkt, pktIndex) => (
+              <Stack key={`decoded-${pktIndex}`} gap={4} mb="sm">
+                {pkt.sentence && <Text size="sm">{pkt.sentence}</Text>}
+                <Text size="xs" c="dimmed">
+                  Timing v0 {pkt.v0.toString(16).toUpperCase().padStart(2, '0')} · v1 {pkt.v1.toString(16).toUpperCase().padStart(2, '0')}
+                  {` · ${(decodeShowTiming(pkt.v0, pkt.v1).durationMs / 1000).toFixed(1)} s`}
+                </Text>
+                {pkt.instructions.map((ins) => (
+                  <Text key={`${pktIndex}-${ins.offset}`} size="xs" ff="monospace">
+                    {ins.hex} · {ins.kind} · {ins.label}
+                  </Text>
+                ))}
+              </Stack>
+            ))}
+          </Accordion.Panel>
+        </Accordion.Item>
+
         <Accordion.Item value="packet">
           <Accordion.Control>Packet</Accordion.Control>
           <Accordion.Panel>
@@ -421,25 +483,17 @@ export function WandLabShowBuilderTab({
         <Accordion.Item value="show">
           <Accordion.Control>Show</Accordion.Control>
           <Accordion.Panel>
-            <Field label="Decode hex">
-              <Textarea
-                minRows={2}
-                autosize
-                value={decodePaste}
-                onChange={(e) => setDecodePaste(e.currentTarget.value)}
-                placeholder="Paste one or more packets, with or without 83 01"
-              />
-            </Field>
-            <Button size="xs" variant="light" onClick={applyDecodedPaste} mb="sm">
-              Decode into builder
-            </Button>
-            {decodeNotes.length > 0 && (
-              <Stack gap={2} mb="sm">
-                {decodeNotes.map((note) => (
-                  <Text key={note} size="xs" c="dimmed">{note}</Text>
-                ))}
-              </Stack>
-            )}
+            {steps.some((s) => s.showType === 'instructions') && steps.map((step) => (
+              step.showType === 'instructions' ? (
+                <Stack key={`ins-${step.id}`} gap={2} mb="sm">
+                  {splitShowInstructions(parseHexToBytes(step.customHex)).map((ins) => (
+                    <Text key={`${step.id}-${ins.offset}`} size="xs" ff="monospace">
+                      {ins.hex} · {ins.label}
+                    </Text>
+                  ))}
+                </Stack>
+              ) : null
+            ))}
             <Field label="Recipe">
               <SearchableSelect
                 value={recipeId}
@@ -450,7 +504,7 @@ export function WandLabShowBuilderTab({
               />
             </Field>
             <Text size="xs" c="dimmed" mb="sm">
-              Effects run in order inside one program. If the combined program is longer than the packet budget, the builder splits it across packets.
+              Effects run in order inside one program. A later effect waits 1.0 s so it does not overwrite the one before it. If the program is longer than 18 bytes, Send stays blocked.
             </Text>
             {steps.map((step, index) => (
               <Stack key={step.id} gap="sm" p="sm" mb="sm" style={{ border: '1px solid var(--border)', borderRadius: 6 }}>
@@ -480,7 +534,7 @@ export function WandLabShowBuilderTab({
                 />
               </Stack>
             ))}
-            <Button size="xs" variant="default" onClick={() => setSteps([...steps, makeShowStep({ showType: 'solid' })])}>
+            <Button size="xs" variant="default" onClick={() => setSteps([...steps, makeShowStep({ showType: 'solid', waitBeforeMs: 1000 })])}>
               Add effect
             </Button>
           </Accordion.Panel>
@@ -629,10 +683,13 @@ export function WandLabShowBuilderTab({
         <Button variant="default" onClick={() => onLoadBytes(payload, `show:${showType}`)} style={{ flex: '1 1 140px' }}>
           Load into editor
         </Button>
-        <Button onClick={() => sendShowPackets()} loading={sending} style={{ flex: '1 1 140px' }}>
+        {tooLong && (
+          <Text size="xs" c="red">Too long, remove a step</Text>
+        )}
+        <Button onClick={() => sendShowPackets()} loading={sending} disabled={tooLong} style={{ flex: '1 1 140px' }}>
           Send (/send)
         </Button>
-        <Button variant="light" onClick={sendShowBurst} style={{ flex: '1 1 140px' }}>
+        <Button variant="light" onClick={sendShowBurst} disabled={tooLong} style={{ flex: '1 1 140px' }}>
           Burst (/show 2s)
         </Button>
       </Group>

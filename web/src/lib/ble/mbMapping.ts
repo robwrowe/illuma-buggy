@@ -108,6 +108,12 @@ export function createEmptyCondition(type = 'hexPrefix') {
   if (type === 'bytesAtOffset') {
     return { type: 'bytesAtOffset', offset: 0, value: '', op: 'eq', scan: false };
   }
+  if (type === 'containsInstruction') {
+    return { type: 'containsInstruction', value: '', op: 'eq' };
+  }
+  if (type === 'instructionCount') {
+    return { type: 'instructionCount', op: 'eq', value: 1 };
+  }
   return { type: 'hexPrefix', value: '' };
 }
 
@@ -1482,6 +1488,20 @@ export function normalizeConditionNode(raw) {
       const anchor = normalizeAnchor(raw.anchor);
       if (anchor) node.anchor = anchor;
       return attachConditionMeta(node, raw);
+    }
+    if (type === 'containsInstruction') {
+      return attachConditionMeta({
+        type: 'containsInstruction',
+        value: typeof raw.value === 'string' ? raw.value.replace(/[^0-9a-fA-F]/g, '') : '',
+        op: raw.op === 'neq' ? 'neq' : 'eq',
+      }, raw);
+    }
+    if (type === 'instructionCount') {
+      return attachConditionMeta({
+        type: 'instructionCount',
+        op: CMP_OPS.has(raw.op) ? raw.op : 'eq',
+        value: Number.isFinite(Number(raw.value)) ? Number(raw.value) : 0,
+      }, raw);
     }
     if (type === 'bits') {
       const op = CMP_OPS.has(raw.op) ? raw.op : 'eq';

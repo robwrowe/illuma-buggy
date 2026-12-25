@@ -14,16 +14,27 @@ import {
   COLOR_MODES,
   GRADIENTS,
   LED_MASKS,
+  RAMP_FX_RATE_BYTES,
+  RAMP_OSC_MODE_BYTES,
+  RAMP_OSC_VALUE_BYTES,
   SHOW_TYPES,
   VIBRATION_PATTERNS,
+  buildRampTail,
   builtinNeedsColors,
   builtinNeedsGradient,
   defaultColorMode,
   firmwarePaletteOptions,
+  parseRampTail,
+  rampFxRateLabel,
+  rampFxRateValue,
+  rampOscModeLabel,
+  rampOscValueLabel,
+  rampTailByteOptions,
   resolveColorMode,
   showTypeHasColorMode,
   type ColorMode,
   type LedMaskId,
+  type ParsedRampTail,
   type Rgb7,
   type ShowBuildInput,
   type ShowTypeId,
@@ -105,6 +116,102 @@ function RgbFields({
           />
         </Group>
       )}
+    </Stack>
+  );
+}
+
+function RampTailFields({
+  tail,
+  onChange,
+}: {
+  tail: number[];
+  onChange: (tail: number[]) => void;
+}) {
+  const parsed = parseRampTail(tail);
+  const hex = tail.map((b) => (b & 0xff).toString(16).toUpperCase().padStart(2, '0')).join(' ');
+  const patch = (next: Partial<ParsedRampTail>) => {
+    if (!parsed) return;
+    onChange(buildRampTail({ ...parsed, ...next }));
+  };
+
+  if (!parsed) {
+    return (
+      <Field label="Ramp tail after 48 82">
+        <TextInput
+          value={hex}
+          onChange={(e) => onChange(
+            e.currentTarget.value
+              .replace(/[^0-9a-fA-F]/g, '')
+              .match(/.{1,2}/g)
+              ?.map((h) => parseInt(h, 16) & 0xff) || [],
+          )}
+          placeholder="D0 65 00 D1 46 57 FF"
+        />
+      </Field>
+    );
+  }
+
+  return (
+    <Stack gap="sm">
+      <SimpleGrid cols={{ base: 1, sm: 3 }}>
+        <Field label="Fade rate">
+          <SearchableSelect
+            value={String(parsed.fxRate)}
+            allowEmpty={false}
+            onChange={(v) => patch({ fxRate: Number(v) & 0xff })}
+            options={rampTailByteOptions(RAMP_FX_RATE_BYTES, parsed.fxRate, rampFxRateLabel)}
+          />
+        </Field>
+        <Field label="Oscillator mode">
+          <SearchableSelect
+            value={String(parsed.oscMode)}
+            allowEmpty={false}
+            onChange={(v) => patch({ oscMode: Number(v) & 0xff })}
+            options={rampTailByteOptions(RAMP_OSC_MODE_BYTES, parsed.oscMode, rampOscModeLabel)}
+          />
+        </Field>
+        <Field label="Oscillator value">
+          <SearchableSelect
+            value={String(parsed.oscValue)}
+            allowEmpty={false}
+            onChange={(v) => patch({ oscValue: Number(v) & 0xff })}
+            options={rampTailByteOptions(RAMP_OSC_VALUE_BYTES, parsed.oscValue, rampOscValueLabel)}
+          />
+        </Field>
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, sm: 3 }}>
+        <Field label="Fade rate byte">
+          <TextInput
+            type="number"
+            min={0}
+            max={255}
+            value={parsed.fxRate}
+            onChange={(e) => patch({ fxRate: Math.max(0, Math.min(255, parseInt(e.currentTarget.value, 10) || 0)) })}
+          />
+        </Field>
+        <Field label="Oscillator mode byte">
+          <TextInput
+            type="number"
+            min={0}
+            max={255}
+            value={parsed.oscMode}
+            onChange={(e) => patch({ oscMode: Math.max(0, Math.min(255, parseInt(e.currentTarget.value, 10) || 0)) })}
+          />
+        </Field>
+        <Field label="Oscillator value byte">
+          <TextInput
+            type="number"
+            min={0}
+            max={255}
+            value={parsed.oscValue}
+            onChange={(e) => patch({ oscValue: Math.max(0, Math.min(255, parseInt(e.currentTarget.value, 10) || 0)) })}
+          />
+        </Field>
+      </SimpleGrid>
+      <Text size="xs" c="dimmed">
+        {hex} · fx_rate {rampFxRateValue(parsed.fxRate)} · osc3_mode {rampOscModeLabel(parsed.oscMode).split(' — ')[1]} {rampOscValueLabel(parsed.oscValue).split(' — ')[1]}
+        {parsed.order === 'd1-d0' ? ' · captured order D1 then D0' : ' · captured order D0 then D1'}
+      </Text>
     </Stack>
   );
 }
@@ -250,18 +357,7 @@ export function WandLabShowEffectFields({
 
       {showType === 'ramp' && (
         <Stack gap="sm">
-          <Field label="Ramp tail after 48 82">
-            <TextInput
-              value={(form.rampTail || []).map((b) => (b & 0xff).toString(16).toUpperCase().padStart(2, '0')).join(' ')}
-              onChange={(e) => onChange({
-                rampTail: e.currentTarget.value
-                  .replace(/[^0-9a-fA-F]/g, '')
-                  .match(/.{1,2}/g)
-                  ?.map((h) => parseInt(h, 16) & 0xff) || [],
-              })}
-              placeholder="D0 65 00 D1 46 57 FF"
-            />
-          </Field>
+          <RampTailFields tail={form.rampTail || []} onChange={(rampTail) => onChange({ rampTail })} />
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <Field label="Rotate picture">
               <SearchableSelect
@@ -302,7 +398,7 @@ export function WandLabShowEffectFields({
             </Field>
           )}
           <Text size="xs" c="dimmed">
-            One program: palette colors, then 58 F4 48 82, then the D0/D1 tail. Add 30 7B when the picture walks around the band.
+            Palette colors, then 58 F4 48 82, then fade rate and oscillator. Add 30 7B when the picture walks around the band.
           </Text>
         </Stack>
       )}
@@ -602,8 +698,8 @@ export function WandLabShowEffectFields({
         </>
       )}
 
-      {showType === 'custom' && (
-        <Field label="Program hex">
+      {(showType === 'custom' || showType === 'instructions') && (
+        <Field label={showType === 'instructions' ? 'Instruction bytes' : 'Program hex'}>
           <TextInput value={customHex} onChange={(e) => onCustomHex(e.target.value)} placeholder="0E F5" />
         </Field>
       )}

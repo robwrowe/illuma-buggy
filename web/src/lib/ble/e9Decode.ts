@@ -5,6 +5,7 @@
 // Dynamic decode graphs — typed incrementally.
 // @ts-nocheck
 import { decodeShowTiming, e9ProgramLabel, scale7To8 } from './mbTlv';
+import { splitShowInstructions } from './mbInstructions';
 
 /** @param {string} hex */
 export function hexToBytes(hex) {
@@ -516,7 +517,36 @@ export function evaluateLeaf(payloadBytes, leaf) {
     });
     return leaf.op === 'neq' ? !found : found;
   }
+  if (type === 'containsInstruction' || type === 'instructionCount') {
+    const program = e9ShowProgram(payloadBytes);
+    if (!program) return false;
+    const instructions = splitShowInstructions(program);
+    if (type === 'instructionCount') {
+      return compareOp(instructions.length, leaf.op || 'eq', Number(leaf.value ?? 0));
+    }
+    const clean = String(leaf.value ?? '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    if (!clean.length || (clean.length & 1)) return false;
+    const found = instructions.some((ins) => ins.hex.startsWith(clean));
+    return leaf.op === 'neq' ? !found : found;
+  }
   return false;
+}
+
+/** E9 show program bytes after v0/v1, or null when the packet has no E9 record. */
+export function e9ShowProgram(payloadBytes) {
+  const bytes = Array.from(payloadBytes || []);
+  let i = 0;
+  if (bytes.length >= 2 && bytes[0] >= 0xe0 && bytes[0] <= 0xe3 && bytes[1] === 0x00) i = 2;
+  while (i + 1 < bytes.length) {
+    const tag = bytes[i] & 0xff;
+    const len = (bytes[i + 1] & 0x1f);
+    const start = i + 2;
+    const end = start + len;
+    if (end > bytes.length) break;
+    if (tag === 0xe9 && len >= 2) return bytes.slice(start + 2, end);
+    i = end;
+  }
+  return null;
 }
 
 /**
@@ -606,6 +636,12 @@ function describeConditionLeaf(leaf) {
   if (type === 'bytesAtOffset') {
     const scan = leaf.scan || leaf.contains ? ' scan' : '';
     return `bytesAtOffset ${loc} ${leaf.op || 'eq'} ${leaf.value || ''}${scan}`;
+  }
+  if (type === 'containsInstruction') {
+    return `containsInstruction ${leaf.op || 'eq'} ${leaf.value || ''}`;
+  }
+  if (type === 'instructionCount') {
+    return `instructionCount ${leaf.op || 'eq'} ${leaf.value ?? 0}`;
   }
   if (type === 'byteCompare') {
     return `byteCompare ${formatOffsetOrAnchorLabel(leaf.left)} ${leaf.op || 'eq'} ${formatOffsetOrAnchorLabel(leaf.right)}`;
@@ -873,8 +909,12 @@ export function strobeSxFromFlashRateHz(flashRateHz) {
  * @param {number} [cooldownSec=2]
  * @param {object|null} [model] normalized timing model (or null for firmware defaults)
  */
+function timingModelUsesShowFormula(model) {
+  return !model || model.kind !== 'legacy';
+}
+
 export function computeTimingLifecycle(byte, cooldownSec = 2, model = null, v0 = null) {
-  if (model?.kind === 'v0v1' || v0 != null) {
+  if (timingModelUsesShowFormula(model) || v0 != null) {
     const timing = decodeShowTiming(v0 == null ? 0 : v0, byte);
     const onSec = (timing.durationMs - timing.fadeSec * 1000) / 1000;
     const stretchSec = timing.fadeSec;
@@ -1026,7 +1066,7 @@ export function resolveTimingDerivedValue(rule, payloadBytes, timingModels = [],
   }
   if (source === 'timingOnSec' || source === 'timingFadeSec') {
     const v0 = offset > 0 && offset - 1 < bytes.length ? bytes[offset - 1] : 0;
-    const life = computeTimingLifecycle(byte, timing.cooldownSec ?? 2, model, model?.kind === 'v0v1' ? v0 : null);
+    const life = computeTimingLifecycle(byte, timing.cooldownSec ?? 2, model, timingModelUsesShowFormula(model) ? v0 : null);
     return source === 'timingOnSec' ? life.onSec : life.stretchSec;
   }
   return 0;
@@ -1265,7 +1305,7 @@ export function previewPacketAgainstRules(hexOrBytes, rules, opts = {}) {
       timingByte,
       extractRule.timing.cooldownSec ?? 2,
       model,
-      model?.kind === 'v0v1' ? v0 : null,
+      timingModelUsesShowFormula(model) ? v0 : null,
     );
   }
   return {

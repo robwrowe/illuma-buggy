@@ -3,6 +3,7 @@
  * Payloads omit the 8301 company ID (WandSimulator /send prepends it).
  */
 import { comparePaletteRainbow } from './mbConstants';
+import { waitBytesForMs } from './mbInstructions';
 
 export const MARKERS = [0xe0, 0xe1, 0xe2, 0xe3] as const;
 
@@ -46,6 +47,7 @@ export const SHOW_TYPES = [
   { id: 'blink', label: 'Blink loop' },
   { id: 'stop', label: 'Black stop (0E FD)' },
   { id: 'custom', label: 'Custom program' },
+  { id: 'instructions', label: 'Instruction list' },
 ] as const;
 
 export type ShowTypeId = (typeof SHOW_TYPES)[number]['id'];
@@ -130,7 +132,7 @@ export const BUILTIN_EFFECTS = [
   { id: 0x8d, label: '8D — center/ring cross-fade' },
   { id: 0x8f, label: '8F — two-color sparkle' },
   { id: 0x94, label: '94 — heartbeat / pulse' },
-  { id: 0x95, label: '95 — white dimming' },
+  { id: 0x95, label: '95 — dim to black' },
   { id: 0x96, label: '96 — gradient LED chase' },
   { id: 0x97, label: '97 — rainbow cycle' },
   { id: 0xa5, label: 'A5 — red/white alternate' },
@@ -225,6 +227,86 @@ export function clampByte(n: number) {
 
 export function clamp7(n: number) {
   return Math.max(0, Math.min(0x7f, n | 0)) & 0x7f;
+}
+
+export type RampTailOrder = 'd0-d1' | 'd1-d0';
+
+export interface ParsedRampTail {
+  order: RampTailOrder;
+  fxRate: number;
+  oscMode: number;
+  oscValue: number;
+}
+
+/** Captured D0 65 fade-rate bytes from the 418-code fixture. */
+export const RAMP_FX_RATE_BYTES = [
+  0x00, 0x05, 0x0a, 0x11, 0x19, 0x1c, 0x1e, 0x28, 0x32, 0x35, 0x36, 0x38, 0x3f, 0x43, 0x58, 0xfc,
+] as const;
+
+/** Captured D1 46 first operands. */
+export const RAMP_OSC_MODE_BYTES = [0x02, 0x04, 0x05, 0x06, 0x09, 0x0a, 0x2a, 0x57] as const;
+
+/** Captured D1 46 second operands. */
+export const RAMP_OSC_VALUE_BYTES = [
+  0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x0f, 0x10, 0x13, 0x14,
+  0x1e, 0x28, 0x2b, 0x3e, 0x85, 0xc8, 0xed, 0xf6, 0xfa, 0xff,
+] as const;
+
+const RAMP_OSC_VALUE_NAMES: Record<number, string> = {
+  0x85: 'r05',
+  0xc8: 'osc3_min',
+  0xed: 'ramp5',
+  0xf6: 'random',
+  0xfa: 'not_chance',
+  0xff: 'r7F',
+};
+
+function hexByte(n: number) {
+  return (n & 0xff).toString(16).toUpperCase().padStart(2, '0');
+}
+
+export function rampFxRateValue(byte: number) {
+  return Math.min(255, (byte & 0xff) * 2);
+}
+
+export function rampFxRateLabel(byte: number) {
+  return `${hexByte(byte)} — rate ${rampFxRateValue(byte)}`;
+}
+
+export function rampOscModeLabel(byte: number) {
+  return `${hexByte(byte)} — ${rampFxRateValue(byte)}`;
+}
+
+export function rampOscValueLabel(byte: number) {
+  const named = RAMP_OSC_VALUE_NAMES[byte & 0xff];
+  return named ? `${hexByte(byte)} — ${named}` : `${hexByte(byte)} — ${rampFxRateValue(byte)}`;
+}
+
+export function parseRampTail(tail: number[] | undefined): ParsedRampTail | null {
+  const t = (tail || []).map((b) => b & 0xff);
+  if (t.length === 7 && t[0] === 0xd0 && t[1] === 0x65 && t[3] === 0xd1 && t[4] === 0x46) {
+    return { order: 'd0-d1', fxRate: t[2], oscMode: t[5], oscValue: t[6] };
+  }
+  if (t.length === 7 && t[0] === 0xd1 && t[1] === 0x46 && t[4] === 0xd0 && t[5] === 0x65) {
+    return { order: 'd1-d0', oscMode: t[2], oscValue: t[3], fxRate: t[6] };
+  }
+  return null;
+}
+
+export function buildRampTail(parsed: ParsedRampTail): number[] {
+  const fxRate = clampByte(parsed.fxRate);
+  const oscMode = clampByte(parsed.oscMode);
+  const oscValue = clampByte(parsed.oscValue);
+  if (parsed.order === 'd1-d0') return [0xd1, 0x46, oscMode, oscValue, 0xd0, 0x65, fxRate];
+  return [0xd0, 0x65, fxRate, 0xd1, 0x46, oscMode, oscValue];
+}
+
+export function rampTailByteOptions(bytes: readonly number[], current: number, labelFor: (byte: number) => string) {
+  const values = [...new Set([...bytes, current & 0xff])].sort((a, b) => a - b);
+  return values.map((byte) => {
+    const label = labelFor(byte);
+    return { value: String(byte), label, searchText: label };
+  });
 }
 
 export function nextMarker(prev: number) {
@@ -398,6 +480,9 @@ export interface ShowBuildInput {
   five: { c: number; tr: number; br: number; bl: number; tl: number };
   fiveCount: 1 | 2 | 3 | 4 | 5;
   fiveHighBits: boolean;
+  fiveRaw: number[];
+  twinkleRaw: number[];
+  waitBeforeMs: number;
   chaseDir: 0x30 | 0x31;
   chaseStepTime: number | null;
   chaseBrightness: 'full' | 'breathe' | 'hold';
@@ -449,6 +534,9 @@ export const DEFAULT_SHOW_INPUT: ShowBuildInput = {
   five: { c: 0x15, tr: 0x19, br: 0x04, bl: 0x12, tl: 0x1c },
   fiveCount: 5,
   fiveHighBits: false,
+  fiveRaw: [],
+  twinkleRaw: [],
+  waitBeforeMs: 0,
   chaseDir: 0x30,
   chaseStepTime: 0x7f,
   chaseBrightness: 'full',
@@ -514,6 +602,9 @@ function paletteSlots(center: number, rest: number[]) {
 }
 
 function twinkleColorBytes(input: ShowBuildInput) {
+  if (input.twinkleRaw?.length === 5) {
+    return [0x0f, ...input.twinkleRaw.map((b) => b & 0xff)];
+  }
   const a = input.twinkleColor & 0x1f;
   const b = input.twinkleAltColor & 0x1f;
   if (!input.twinkleAlternate) {
@@ -565,6 +656,9 @@ function solidColorBytes(input: ShowBuildInput) {
 
 function fivePaletteBytes(input: ShowBuildInput) {
   const count = Math.max(1, Math.min(5, input.fiveCount || 5));
+  if (input.fiveRaw?.length === count) {
+    return [0x0f, ...input.fiveRaw.map((b) => b & 0xff)];
+  }
   const rest = [input.five.tr, input.five.br, input.five.bl, input.five.tl]
     .slice(0, count - 1)
     .map((pal) => (input.fiveHighBits ? 0xa0 : 0) | (pal & 0x1f));
@@ -595,7 +689,7 @@ function builtinColorSetup(input: ShowBuildInput) {
     if (id === 0xab) return [0x0e, paletteColorByte(input.builtinColorA)];
     return paletteSlots(input.builtinColorA, [input.builtinColorA]);
   }
-  if (rgb) return [0xd5, 0x55, ...rgbBytes(input.builtinRgbA), ...rgbBytes(input.builtinRgbB)];
+  if (rgb) return [0xd5, 0x55, ...rgbBytes(input.builtinRgbA), ...rgbBytes(input.builtinRgbB), 0x78];
   return paletteSlots(input.builtinColorA, [input.builtinColorB]);
 }
 
@@ -639,8 +733,10 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
       break;
     case 'dual':
       program = colorMode === 'rgb'
-        ? [0xd5, 0x55, ...rgbBytes(input.fadeA), ...rgbBytes(input.fadeB), ...vib]
-        : [0x0f, fiveColorCountByte(2, input.dualCenter), input.dualRing & 0x1f, ...vib];
+        ? [0xd5, 0x55, ...rgbBytes(input.fadeA), ...rgbBytes(input.fadeB), 0x78, ...vib]
+        : input.fiveRaw?.length === 2
+          ? [0x0f, ...input.fiveRaw.map((b) => b & 0xff), ...vib]
+          : [0x0f, fiveColorCountByte(2, input.dualCenter), (input.fiveHighBits ? 0xa0 : 0) | (input.dualRing & 0x1f), ...vib];
       break;
     case 'five':
     case 'fiveRgb':
@@ -782,10 +878,14 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
       program = [0x0e, 0xfd];
       break;
     case 'custom':
+    case 'instructions':
       program = [...(input.customProgram || [])];
       break;
     default:
       program = [];
+  }
+  if (input.waitBeforeMs) {
+    program = [...waitBytesForMs(input.waitBeforeMs), ...program];
   }
   if (input.partyProgramPrefix) {
     const party = partyIdBytes(input.partyHex);
@@ -825,7 +925,7 @@ function sameGradientSetup(a: ShowBuildInput, b: ShowBuildInput) {
     && a.spinColorB.b === b.spinColorB.b;
 }
 
-/** Concatenate effect steps into as few E9 programs as the packet budget allows. */
+/** Concatenate effect steps into one E9 program. Custom-gradient setup stays its own packet. */
 export function buildShowProgramsFromSteps(
   steps: Array<Partial<ShowBuildInput>>,
   opts: {
@@ -834,7 +934,6 @@ export function buildShowProgramsFromSteps(
     partyHex?: string;
   } = {},
 ): number[][] {
-  const limit = Math.max(1, opts.programLimit ?? 18);
   const inputs = (steps.length ? steps : [DEFAULT_SHOW_INPUT]).map((step) => showStepInput(step, {
     partyProgramPrefix: false,
     partyHex: opts.partyHex || step.partyHex || '',
@@ -862,11 +961,16 @@ export function buildShowProgramsFromSteps(
       if (party.length === 4) bytes = [0x32, ...party, ...bytes];
       partyUsed = true;
     }
-    if (current.length && current.length + bytes.length > limit) flush();
     current.push(...bytes);
   }
   flush();
   return programs.length ? programs : [[]];
+}
+
+export const SHOW_PROGRAM_LIMIT = 18;
+
+export function showProgramTooLong(programs: number[][], limit = SHOW_PROGRAM_LIMIT) {
+  return programs.some((prog) => prog[0] !== 0x28 && prog.length > limit);
 }
 
 export interface TargetBuildInput {

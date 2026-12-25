@@ -321,6 +321,81 @@ static bool compareOp(uint32_t lhs, const char* op, uint32_t rhs) {
   return false;
 }
 
+static int showInstructionLength(const uint8_t* p, size_t plen, size_t i) {
+  if (!p || i >= plen) return 0;
+  const uint8_t o = p[i];
+  const uint8_t a = (i + 1 < plen) ? p[i + 1] : 0;
+  if (o >= 0xc0 && o <= 0xdf) return (o & 15) + 3;
+  if (o >= 0x50 && o <= 0x5f) return (o & 7) + 2;
+  if (o >= 0x80 && o <= 0x8f) return (o & 7) == 4 ? 4 : 3;
+  if (o >= 0x48 && o <= 0x4b) return (o & 2) ? 3 : 2;
+  if (o >= 0xf0 || (o >= 0xa0 && o <= 0xbf) || (o >= 0x60 && o <= 0x6f)) return 1;
+  if (o == 0x0f) return ((a >> 5) >= 1 && (a >> 5) <= 5) ? 1 + (a >> 5) : 0;
+  if (o == 0x0a) {
+    const int extra = ((i + 2 < plen) ? p[i + 2] : 0) & 15;
+    return 3 + (extra < 8 ? extra : 8);
+  }
+  if (o == 0x12 || o == 0x28 || o == 0x29) return 2 + (a & 15);
+  if (o == 0x14) return (int)(plen - i);
+  if (o == 0x01 || o == 0x0b || o == 0x0c || o == 0x0e || o == 0x11 || o == 0x2a || o == 0x2b
+      || o == 0x44 || o == 0x45 || o == 0x46 || o == 0x47 || o == 0x7a || o == 0x7b) return 2;
+  if (o == 0x02 || o == 0x06 || o == 0x2e || o == 0x2f || o == 0x33) return 3;
+  if (o == 0x22) return 4;
+  if (o == 0x23 || o == 0x32) return 5;
+  if (o == 0x10 || o == 0x13) return 6;
+  if (o == 0x00 || o == 0x09 || o == 0x0d || o == 0x20 || o == 0x21 || o == 0x24 || o == 0x25
+      || o == 0x26 || o == 0x27 || o == 0x2c || o == 0x2d || o == 0x30 || o == 0x31
+      || o == 0x34 || o == 0x35 || (o >= 0x70 && o <= 0x7f)) return 1;
+  return 0;
+}
+
+static bool e9ShowProgram(const uint8_t* payload, size_t plen, const uint8_t*& prog, size_t& progLen) {
+  prog = nullptr;
+  progLen = 0;
+  if (!payload || plen < 4) return false;
+  size_t i = 0;
+  if (plen >= 2 && payload[0] >= 0xe0 && payload[0] <= 0xe3 && payload[1] == 0x00) i = 2;
+  while (i + 1 < plen) {
+    const uint8_t tag = payload[i];
+    const size_t len = payload[i + 1] & 0x1f;
+    const size_t start = i + 2;
+    const size_t end = start + len;
+    if (end > plen) break;
+    if (tag == 0xe9 && len >= 2) {
+      prog = payload + start + 2;
+      progLen = len - 2;
+      return true;
+    }
+    i = end;
+  }
+  return false;
+}
+
+static uint32_t countShowInstructions(const uint8_t* prog, size_t progLen) {
+  uint32_t count = 0;
+  size_t i = 0;
+  while (i < progLen) {
+    const int n = showInstructionLength(prog, progLen, i);
+    count += 1;
+    if (n <= 0 || i + (size_t)n > progLen) break;
+    i += (size_t)n;
+  }
+  return count;
+}
+
+static bool showProgramContainsInstruction(const uint8_t* prog, size_t progLen, const char* hex, size_t need) {
+  if (!prog || !hex || need == 0) return false;
+  size_t i = 0;
+  while (i < progLen) {
+    const int n = showInstructionLength(prog, progLen, i);
+    const size_t take = (n <= 0 || i + (size_t)n > progLen) ? (progLen - i) : (size_t)n;
+    if (take >= need && hexBytesMatchAt(prog, progLen, i, hex, need)) return true;
+    if (n <= 0 || i + (size_t)n > progLen) break;
+    i += (size_t)n;
+  }
+  return false;
+}
+
 static bool evaluateLeaf(const uint8_t* payload, size_t plen, const JsonObject& leaf) {
   const char* type = leaf["type"] | "";
   bool isWandPkt = (plen >= 2 && payload && payload[0] == 0xCF &&
@@ -394,6 +469,20 @@ static bool evaluateLeaf(const uint8_t* payload, size_t plen, const JsonObject& 
     bool found = scan
       ? hexBytesFoundFrom(payload, plen, offset, hex, need)
       : hexBytesMatchAt(payload, plen, offset, hex, need);
+    const char* op = leaf["op"] | "eq";
+    return (strcmp(op, "neq") == 0) ? !found : found;
+  }
+  if (strcmp(type, "containsInstruction") == 0 || strcmp(type, "instructionCount") == 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    if (!e9ShowProgram(payload, plen, prog, progLen)) return false;
+    if (strcmp(type, "instructionCount") == 0) {
+      return compareOp(countShowInstructions(prog, progLen), leaf["op"] | "eq", (uint32_t)(leaf["value"] | 0));
+    }
+    const char* hex = leaf["value"] | "";
+    size_t hexLen = strlen(hex);
+    if (!hexStringValid(hex, hexLen)) return false;
+    bool found = showProgramContainsInstruction(prog, progLen, hex, hexLen / 2);
     const char* op = leaf["op"] | "eq";
     return (strcmp(op, "neq") == 0) ? !found : found;
   }
