@@ -12,6 +12,7 @@ import {
   saveDirectFireChoice,
 } from '../../lib/ble/directWledFire';
 import { postWledState } from '../../lib/wled/capture';
+import { fetchMagicBandIds } from '../../lib/wled/catalog';
 
 function choiceFor(ex, index, overrides, colorIndex, colorCount) {
   const base: any = defaultExtractChoice(ex, colorIndex, colorCount);
@@ -75,11 +76,14 @@ export function DirectWledFirePanel({
     setSending(true);
     setStatus('');
     try {
+      const needsMagicBand = Number(rule?.effect?.mbFxOffset) >= 0 || !!rule?.effect?.mbPalette;
+      const magicband = needsMagicBand ? await fetchMagicBandIds(host) : null;
       const payload = buildDirectRuleWledPayload({
         rule,
         segmentMaps,
         presets,
         choices,
+        magicband,
       });
       await postWledState(host, payload);
       setStatusOk(true);

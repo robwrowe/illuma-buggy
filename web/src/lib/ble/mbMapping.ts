@@ -292,6 +292,11 @@ export const SEGMENT_FIELD_PRESETS = [
   { value: 'o1', label: 'o1 (option 1)' },
   { value: 'o2', label: 'o2 (option 2)' },
   { value: 'o3', label: 'o3 (option 3)' },
+  { value: 'mb0', label: 'mb0 (MagicBand LED 0)' },
+  { value: 'mb1', label: 'mb1 (MagicBand LED 1)' },
+  { value: 'mb2', label: 'mb2 (MagicBand LED 2)' },
+  { value: 'mb3', label: 'mb3 (MagicBand LED 3)' },
+  { value: 'mb4', label: 'mb4 (MagicBand LED 4)' },
 ];
 
 /**
@@ -1717,13 +1722,25 @@ export function normalizeStopTransition(raw) {
 export function normalizeRuleEffect(raw) {
   const d = createEmptyRuleEffect();
   if (!raw || typeof raw !== 'object') return { ...d };
-  return {
+  const effect = {
     enabled: !!raw.enabled,
     fx: Number.isFinite(raw.fx) ? Number(raw.fx) : d.fx,
     pal: Number.isFinite(raw.pal) ? Number(raw.pal) : d.pal,
     sx: Number.isFinite(raw.sx) ? Math.min(255, Math.max(0, Number(raw.sx))) : d.sx,
     ix: Number.isFinite(raw.ix) ? Math.min(255, Math.max(0, Number(raw.ix))) : d.ix,
   };
+  // MagicBand rules resolve fx/pal from /json/info at apply time.
+  if (Number.isFinite(raw.mbFxOffset) && Number(raw.mbFxOffset) >= 0) {
+    effect.mbFxOffset = Math.round(Number(raw.mbFxOffset));
+  }
+  if (raw.mbPalette) effect.mbPalette = true;
+  ['c1', 'c2', 'c3'].forEach((key) => {
+    if (Number.isFinite(raw[key])) effect[key] = Math.round(Number(raw[key]));
+  });
+  ['o1', 'o2', 'o3'].forEach((key) => {
+    if (typeof raw[key] === 'boolean') effect[key] = raw[key];
+  });
+  return effect;
 }
 
 export const BAND_GROUP_MODES = ['extract', 'fixed', 'random', 'unit'];

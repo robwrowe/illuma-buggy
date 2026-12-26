@@ -41,6 +41,7 @@ export function SettingsTab({ data, update, sheetsEndpoint = '', setSheetsEndpoi
   const [wledIp, setWledIp] = useState(() => localStorage.getItem('wled-ip') || '4.3.2.1');
   const [segFxOptions, setSegFxOptions] = useState(() => loadCachedWledCatalog().effects);
   const [segPalOptions, setSegPalOptions] = useState(() => loadCachedWledCatalog().palettes);
+  const [magicbandIds, setMagicbandIds] = useState(() => loadCachedWledCatalog().magicband);
   const saveColor = (hex) => saveColorToLibrary(data, update, hex);
   const setMb = (patch) => update({ mbMapping: normalizeMbMapping({ ...mb, ...patch }) });
   const setMbColor = (idx, hex) => {
@@ -61,9 +62,10 @@ export function SettingsTab({ data, update, sheetsEndpoint = '', setSheetsEndpoi
     const ip = wledIp.trim();
     if (!ip) return;
     fetchWledCatalog(ip)
-      .then(({ effects, palettes }) => {
+      .then(({ effects, palettes, magicband }) => {
         setSegFxOptions(effects);
         setSegPalOptions(palettes);
+        setMagicbandIds(magicband);
       })
       .catch(() => {
         /* keep cache / last known */
@@ -95,6 +97,7 @@ export function SettingsTab({ data, update, sheetsEndpoint = '', setSheetsEndpoi
               presets={presets}
               effectOptions={segFxOptions}
               paletteOptions={segPalOptions}
+              magicband={magicbandIds}
               onChange={(next) => update({ mbMapping: normalizeMbMapping(next) })}
               onEditMaps={() => setBleTab('segmentMaps')}
               onEditTimingModels={() => setBleTab('timingModels')}

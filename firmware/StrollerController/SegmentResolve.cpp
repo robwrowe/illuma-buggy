@@ -148,10 +148,37 @@ void setSegColorSlot(JsonObject segObj, int colorSlot, uint8_t r, uint8_t g, uin
   }
 }
 
+// Palette number for LED 0-4 of the MagicBand effects ("mb0".."mb4"). WLED's "magicband"
+// palette reads the first five color bytes as palette numbers. 255 means "not given".
+static void setSegMbColor(JsonObject segObj, int led, int index) {
+  if (led < 0 || led > 4) return;
+  if (!segObj.containsKey("mb")) {
+    segObj["mb"] = 1;  // WLED ignores this key
+    segObj.remove("col");
+    JsonArray col = segObj.createNestedArray("col");
+    for (int i = 0; i < 3; i++) {
+      JsonArray rgb = col.createNestedArray();
+      if (rgb.isNull()) return;  // document full
+      rgb.add(255);
+      rgb.add(255);
+      rgb.add(255);
+    }
+  }
+  segObj["col"][led / 3][led % 3] = index > 31 ? 255 : index;
+}
+
 void setSegNumericField(JsonObject segObj, const char* field, float value) {
   if (!field || !field[0]) return;
   int iv = (int)lroundf(value);
   if (iv < 0) iv = 0;
+  if (field[0] == 'm' && field[1] == 'b' && field[2] && !field[3]) {
+    setSegMbColor(segObj, field[2] - '0', iv);
+    return;
+  }
+  if (field[0] == 'o' && field[1] >= '1' && field[1] <= '3' && !field[2]) {
+    segObj[field] = iv != 0;  // WLED ignores a number here; it needs true/false
+    return;
+  }
   if (iv > 255 && strcmp(field, "fx") != 0 && strcmp(field, "pal") != 0 &&
       strcmp(field, "transition") != 0) {
     iv = 255;

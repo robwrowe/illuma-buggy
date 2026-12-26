@@ -2873,6 +2873,7 @@ function RuleCard({
   timingModels = [],
   effectOptions = [],
   paletteOptions = [],
+  magicband = null,
   onEditMaps,
   onEditTimingModels,
   previewMatchCount = null,
@@ -3074,13 +3075,25 @@ function RuleCard({
                     label="Effect"
                     size="xs"
                     flex={1}
-                    value={effect.fx >= 0 ? String(effect.fx) : ''}
-                    onChange={(v) =>
-                      onChange({
-                        ...rule,
-                        effect: { ...effect, fx: v === '' ? -1 : parseInt(String(v), 10) },
-                      })
-                    }
+                    value={(() => {
+                      const offset = Number(effect.mbFxOffset);
+                      const firstFx = Number(magicband?.firstFx);
+                      if (Number.isFinite(offset) && offset >= 0 && Number.isFinite(firstFx) && firstFx >= 0) {
+                        return String(Math.round(firstFx) + Math.round(offset));
+                      }
+                      return effect.fx >= 0 ? String(effect.fx) : '';
+                    })()}
+                    onChange={(v) => {
+                      const id = v === '' ? -1 : parseInt(String(v), 10);
+                      const firstFx = Number(magicband?.firstFx);
+                      const offset = Number.isFinite(firstFx) && id >= firstFx && id <= firstFx + 9
+                        ? id - firstFx
+                        : -1;
+                      const next = { ...effect, fx: offset >= 0 ? -1 : id };
+                      if (offset >= 0) next.mbFxOffset = offset;
+                      else delete next.mbFxOffset;
+                      onChange({ ...rule, effect: next });
+                    }}
                     options={fxOpts}
                     placeholder="(Solid)"
                     allowEmpty
@@ -3090,13 +3103,17 @@ function RuleCard({
                     label="Palette"
                     size="xs"
                     flex={1}
-                    value={effect.pal >= 0 ? String(effect.pal) : ''}
-                    onChange={(v) =>
-                      onChange({
-                        ...rule,
-                        effect: { ...effect, pal: v === '' ? -1 : parseInt(String(v), 10) },
-                      })
-                    }
+                    value={effect.mbPalette && Number(magicband?.pal) >= 0
+                      ? String(magicband.pal)
+                      : (effect.pal >= 0 ? String(effect.pal) : '')}
+                    onChange={(v) => {
+                      const id = v === '' ? -1 : parseInt(String(v), 10);
+                      const mbPal = Number(magicband?.pal);
+                      const next = { ...effect, pal: id };
+                      if (Number.isFinite(mbPal) && id === mbPal) next.mbPalette = true;
+                      else delete next.mbPalette;
+                      onChange({ ...rule, effect: next });
+                    }}
                     options={palOpts}
                     placeholder="(none)"
                     allowEmpty
@@ -4638,6 +4655,7 @@ export function RuleEditor({
   presets = [],
   effectOptions = [],
   paletteOptions = [],
+  magicband = null,
   onChange,
   onEditMaps,
   onEditTimingModels,
@@ -4793,6 +4811,7 @@ export function RuleEditor({
             timingModels={timingModels}
             effectOptions={effectOptions}
             paletteOptions={paletteOptions}
+            magicband={magicband}
             onEditMaps={onEditMaps}
             onEditTimingModels={onEditTimingModels}
             paletteColors={mapping.colors || []}

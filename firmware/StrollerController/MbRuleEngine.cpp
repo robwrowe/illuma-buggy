@@ -292,6 +292,35 @@ static bool ruleRequiredAnchorsOk(const JsonObject& rule, const uint8_t* payload
   return true;
 }
 
+// Cached MagicBand ids from GET /json/info. Rules store an effect offset and a
+// palette flag; the numeric fx/pal are filled in at apply time.
+static int gMbFirstFx = -1;
+static int gMbPal = -1;
+static unsigned long gMbIdsFetchedMs = 0;
+
+static bool refreshMagicBandIds() {
+  const unsigned long now = millis();
+  if (gMbFirstFx >= 0 && gMbPal >= 0 && (now - gMbIdsFetchedMs) < 60000UL) return true;
+  String body = getFromWLED("/json/info", 800);
+  if (body.length() == 0) return gMbFirstFx >= 0 && gMbPal >= 0;
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument info;
+#else
+  DynamicJsonDocument info(12288);
+#endif
+  if (deserializeJson(info, body)) return gMbFirstFx >= 0 && gMbPal >= 0;
+  JsonObject mb = info["magicband"].as<JsonObject>();
+  if (mb.isNull()) return false;
+  int firstFx = mb["firstFx"] | -1;
+  int pal = mb["pal"] | -1;
+  if (firstFx < 0 || pal < 0) return false;
+  gMbFirstFx = firstFx;
+  gMbPal = pal;
+  gMbIdsFetchedMs = now;
+  Serial.printf("[Rule] magicband.firstFx=%d magicband.pal=%d\n", gMbFirstFx, gMbPal);
+  return true;
+}
+
 static uint32_t fallbackValueOrZero(const JsonObject& node) {
   if (node.isNull()) return 0;
   JsonVariant v = node["fallbackValue"];
@@ -734,7 +763,7 @@ int findMatchingRule(const uint8_t* payload, size_t plen, const JsonArray& rules
   if (!payload || plen == 0 || rules.isNull()) return -1;
 
   // Collect enabled rule indices sorted by priority (lower first), then array order.
-  const int MAX_RULES = 64;
+  const int MAX_RULES = 96;
   int idxs[MAX_RULES];
   int prios[MAX_RULES];
   int n = 0;
@@ -1670,6 +1699,18 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
                     && (ruleEffect["enabled"] | false);
   // Default-mode overrides may still reference rule.effect even when a preset is set.
   bool ruleEffectEnabled = !ruleEffect.isNull() && (ruleEffect["enabled"] | false);
+  const int mbFxOffset = ruleEffect.isNull() ? -1 : (ruleEffect["mbFxOffset"] | -1);
+  const bool mbPalette = !ruleEffect.isNull() && (ruleEffect["mbPalette"] | false);
+  int resolvedFx = -1;
+  int resolvedPal = -1;
+  if (mbFxOffset >= 0 || mbPalette) {
+    if (!refreshMagicBandIds()) {
+      Serial.println("[Rule] MagicBand ids unavailable from /json/info — abort apply");
+      return;
+    }
+    if (mbFxOffset >= 0) resolvedFx = gMbFirstFx + mbFxOffset;
+    if (mbPalette) resolvedPal = gMbPal;
+  }
   JsonObject segmentOverrides = rule["segmentOverrides"].as<JsonObject>();
 
   // startTransition — WLED v16 blending style (`bs`) + duration
@@ -1758,6 +1799,21 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
       seg0["fx"] = 0;
     }
     haveWled = true;
+  }
+
+  // Runtime MagicBand ids win over the map, the preset borrow, and stored fx/pal.
+  if (resolvedFx >= 0 || resolvedPal >= 0) {
+    JsonArray segs = wled["seg"].as<JsonArray>();
+    if (!segs.isNull()) {
+      for (JsonObject seg : segs) {
+        if (resolvedFx >= 0) seg["fx"] = resolvedFx;
+        if (resolvedPal >= 0) {
+          seg["pal"] = resolvedPal;
+          // Start from "not given" so a leftover #000000 cannot read as palette 0.
+          setSegNumericField(seg, "mb0", 255);
+        }
+      }
+    }
   }
 
   // Timing-model speed buckets / strobe seed before extracts so packet extracts win
@@ -1861,6 +1917,9 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         } else {
           raw = extractBits(payload, plen, (uint8_t)offsetResolved, bitStart, bitCount);
         }
+        // A missing instruction must not apply its fallback over a value another
+        // instruction already wrote. Color bytes stay at the 255 "not given" fill.
+        if (offsetResolved < 0 && nodeInstructionPrefix(ex)) continue;
       }
 
       float mapped = (derivedValue >= 0.0f) ? derivedValue : (float)raw;

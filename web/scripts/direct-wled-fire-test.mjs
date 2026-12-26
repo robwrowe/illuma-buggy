@@ -257,6 +257,50 @@ assert(
 );
 assert(directFireChoicesForRule(renamed)[1]?.number === 40, 'the other extract keeps its saved number');
 
+const mbMap = {
+  id: 'all',
+  ledmap: 0,
+  segments: [{
+    id: 'seg-all',
+    wledSegId: 0,
+    start: 0,
+    stop: 10,
+    fx: 0,
+    pal: 5,
+    colors: ['#000000', '#000000', '#000000'],
+  }],
+};
+const mbPayload = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'all',
+    effect: { enabled: true, fx: -1, pal: -1, mbFxOffset: 0, mbPalette: true, sx: 32, ix: 127 },
+    extract: [
+      { name: 'mb0', source: 'payloadBits', targets: [{ kind: 'segmentField', segmentId: 'seg-all', field: 'mb0' }] },
+      { name: 'mb1', source: 'payloadBits', targets: [{ kind: 'segmentField', segmentId: 'seg-all', field: 'mb1' }] },
+      { name: 'move', source: 'payloadBits', targets: [{ kind: 'segmentField', segmentId: 'seg-all', field: 'o1' }] },
+    ],
+  },
+  segmentMaps: [mbMap],
+  magicband: { firstFx: 223, pal: 255 },
+  choices: { 0: { number: 18 }, 1: { number: 4 }, 2: { number: 1 } },
+});
+const mbSeg = activeSegs(mbPayload)[0];
+assert(mbSeg?.fx === 223 && mbSeg?.pal === 255, 'MagicBand fire uses runtime firstFx and pal');
+assert(mbSeg?.col?.[0]?.join(',') === '18,4,255', 'mb0 and mb1 pack into the first color bytes');
+assert(mbSeg?.col?.[1]?.join(',') === '255,255,255', 'missing MagicBand colors stay 255');
+assert(mbSeg?.o1 === true, 'o1 is posted as a boolean');
+assert(mbSeg?.mb === undefined, 'the internal mb marker is not sent to WLED');
+
+let missingIds = false;
+try {
+  buildDirectRuleWledPayload({
+    rule: { effect: { enabled: true, mbFxOffset: 1, mbPalette: true } },
+  });
+} catch (err) {
+  missingIds = /json\/info/.test(String(err?.message || err));
+}
+assert(missingIds, 'MagicBand fire refuses to guess effect or palette ids');
+
 if (failed) {
   console.error(`\n${failed} failed`);
   process.exit(1);
