@@ -4,6 +4,7 @@
  */
 import { disneyPayload, hexToBytes } from './e9Decode';
 import { describeShowProgram, splitShowInstructions, type ShowInstruction } from './mbInstructions';
+import { findBandColorSplit } from './mbBandGroups';
 import { walkTlv } from './mbTlv';
 import {
   DEFAULT_SHOW_INPUT,
@@ -12,6 +13,7 @@ import {
   buildShowProgramsFromSteps,
   builtinNeedsColors,
   builtinNeedsGradient,
+  isCustomGradientId,
   bytesToSpacedHex,
   defaultColorMode,
   showStepInput,
@@ -290,6 +292,94 @@ function matchTwinkle(prog: number[], i: number): { step: DecodedShowStep; next:
   };
 }
 
+function paletteFrom29(setup: number[]): { a: number; b: number } | null {
+  // 29 04 0E aa 0F bb — custom gradient colours arrive as the following palette bytes.
+  if (setup[0] !== 0x29 || setup.length < 6) return null;
+  const oe = setup.indexOf(0x0e);
+  const of = setup.indexOf(0x0f);
+  if (oe < 0 || of < 0 || setup[oe + 1] == null || setup[of + 1] == null) return null;
+  return { a: setup[oe + 1] & 0x1f, b: setup[of + 1] & 0x1f };
+}
+
+function matchGradientBuiltin(prog: number[], i: number): { step: DecodedShowStep; next: number } | null {
+  let cursor = i;
+  let inlineGradientSetup: number[] = [];
+  let colorA = DEFAULT_SHOW_INPUT.builtinColorA;
+  let colorB = DEFAULT_SHOW_INPUT.builtinColorB;
+  if (prog[i] === 0x29) {
+    const len = 2 + ((prog[i + 1] ?? 0) & 15);
+    if (i + len > prog.length) return null;
+    inlineGradientSetup = prog.slice(i, i + len);
+    const pals = paletteFrom29(inlineGradientSetup);
+    if (pals) {
+      colorA = pals.a;
+      colorB = pals.b;
+    }
+    cursor = i + len;
+  }
+  const id = prog[cursor + 1];
+  if (prog[cursor] !== 0x48 || (id !== 0x96 && id !== 0x97)) return null;
+  if (!startsWith(prog, cursor + 2, [0xd0, 0x0e]) || prog[cursor + 4] == null) return null;
+  if (startsWith(prog, cursor + 5, [0xd0, 0x4d, 0x83])) return null;
+  let at = cursor + 5;
+  let builtinHasOsc = false;
+  let builtinOscMode = id === 0x97 ? 0x05 : 0x06;
+  let builtinOscPeriod = id === 0x97 ? 0x20 : 0x37;
+  if (startsWith(prog, at, [0xd1, 0x46]) && prog[at + 3] != null) {
+    builtinHasOsc = true;
+    builtinOscMode = prog[at + 2] & 0xff;
+    builtinOscPeriod = prog[at + 3] & 0xff;
+    at += 4;
+  }
+  let builtinRotate = false;
+  if (prog[at] === 0x30 || prog[at] === 0x31) {
+    builtinRotate = true;
+    at += 1;
+  }
+  let builtinStep: number | null = null;
+  if (startsWith(prog, at, [0xd0, 0x4e]) && prog[at + 2] != null) {
+    builtinStep = prog[at + 2] & 0xff;
+    at += 3;
+  }
+  const vib = takeVibration(prog, at);
+  return {
+    step: step({
+      showType: 'builtin',
+      builtinId: id,
+      builtinGradient: prog[cursor + 4] & 0xff,
+      builtinHasOsc,
+      builtinOscMode,
+      builtinOscPeriod,
+      builtinRotate,
+      builtinStep,
+      builtinTailExplicit: true,
+      inlineGradientSetup,
+      builtinColorA: colorA,
+      builtinColorB: colorB,
+      colorMode: inlineGradientSetup.length ? 'palette' : defaultColorMode('builtin'),
+      vibration: vib.vibration,
+    }),
+    next: vib.next,
+  };
+}
+
+function matchBandPulse(prog: number[], i: number): { step: DecodedShowStep; next: number } | null {
+  if (!startsWith(prog, i, [0x48, 0x96, 0xd0, 0x0e]) || prog[i + 4] == null) return null;
+  if (!startsWith(prog, i + 5, [0xd0, 0x4d, 0x83, 0xd0, 0x37, 0xf0, 0xd1, 0x3d]) || prog[i + 14] == null) return null;
+  const vib = takeVibration(prog, i + 15);
+  return {
+    step: step({
+      showType: 'bandPulse',
+      builtinId: 0x96,
+      builtinGradient: prog[i + 4] & 0xff,
+      bandPulseOscMode: prog[i + 13] & 0xff,
+      bandPulseOscPeriod: prog[i + 14] & 0xff,
+      vibration: vib.vibration,
+    }),
+    next: vib.next,
+  };
+}
+
 function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next: number } | null {
   const patterns: Array<{ id: number; tail: number[]; vib: boolean; before?: number[] }> = [
     { id: 0x82, tail: [0xd1, 0x46, 0x06, 0x07, 0xd0, 0x65, 0x36], vib: true, before: [0x58, 0xf4, 0x48, 0x82] },
@@ -298,11 +388,9 @@ function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next:
     { id: 0x8f, tail: [0xd1, 0x41, 0x2a, 0xc8, 0xd1, 0x46, 0x07, 0x01], vib: false, before: [0x48, 0x8f] },
     { id: 0x94, tail: [0xd1, 0x3d, 0x05, 0x07], vib: true, before: [0x5b, 0xf0, 0x31, 0x34, 0x37, 0x48, 0x94] },
     { id: 0x95, tail: [], vib: false, before: [0x5b, 0xf0, 0x00, 0xfc, 0x37, 0x48, 0x95] },
-    { id: 0xa5, tail: [0xd1, 0x65, 0x40, 0x03], vib: true, before: [0x48, 0xa5] },
+    { id: 0xa5, tail: [0xd1, 0x65], vib: true, before: [0x48, 0xa5] },
     { id: 0xab, tail: [], vib: true, before: [0x7a, 0xec, 0x5c, 0x02, 0x28, 0x14, 0x28, 0x14, 0x48, 0xab] },
     { id: 0x88, tail: [0x48, 0x88], vib: true, before: [0xd0, 0x0e] },
-    { id: 0x96, tail: [0xd1, 0x46, 0x06, 0x37, 0x30, 0xd0, 0x4e, 0x25], vib: true, before: [0x48, 0x96, 0xd0, 0x0e] },
-    { id: 0x97, tail: [0xd1, 0x46, 0x05, 0x20, 0x30, 0xd0, 0x4e, 0x00], vib: true, before: [0x48, 0x97, 0xd0, 0x0e] },
   ];
 
   for (const pat of patterns) {
@@ -320,23 +408,8 @@ function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next:
         next: vib.next,
       };
     }
-    if (pat.id === 0x96 || pat.id === 0x97) {
-      const before = pat.before || [];
-      if (!startsWith(prog, i, before) || prog[i + before.length] == null) continue;
-      if (!startsWith(prog, i + before.length + 1, pat.tail)) continue;
-      const vib = takeVibration(prog, i + before.length + 1 + pat.tail.length);
-      return {
-        step: step({
-          showType: 'builtin',
-          builtinId: pat.id,
-          builtinGradient: prog[i + before.length] & 0xff,
-          vibration: vib.vibration,
-        }),
-        next: vib.next,
-      };
-    }
 
-    const setupGuesses: Array<{ len: number; colorMode: ColorMode; a?: number; b?: number; rgbA?: Rgb7; rgbB?: Rgb7 }> = [];
+    const setupGuesses: Array<{ len: number; colorMode: ColorMode; a?: number; b?: number; rgbA?: Rgb7; rgbB?: Rgb7; raw?: number[] }> = [];
     if (builtinNeedsColors(pat.id)) {
       if (prog[i] === 0x0e && prog[i + 1] != null) {
         setupGuesses.push({ len: 2, colorMode: 'palette', a: prog[i + 1] & 0x1f, b: prog[i + 1] & 0x1f });
@@ -349,6 +422,7 @@ function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next:
             colorMode: 'palette',
             a: prog[i + 1] & 0x1f,
             b: (prog[i + 2] ?? prog[i + 1]) & 0x1f,
+            raw: prog.slice(i + 1, i + 1 + count),
           });
         }
       }
@@ -377,7 +451,15 @@ function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next:
       const before = pat.before || [];
       if (!startsWith(prog, i + setup.len, before)) continue;
       if (!startsWith(prog, i + setup.len + before.length, pat.tail)) continue;
-      const end = i + setup.len + before.length + pat.tail.length;
+      let end = i + setup.len + before.length + pat.tail.length;
+      let builtinSpread = DEFAULT_SHOW_INPUT.builtinSpread;
+      let builtinPeriod = DEFAULT_SHOW_INPUT.builtinPeriod;
+      if (pat.id === 0xa5) {
+        if (prog[end] == null || prog[end + 1] == null) continue;
+        builtinSpread = prog[end] & 0xff;
+        builtinPeriod = prog[end + 1] & 0xff;
+        end += 2;
+      }
       const vib = pat.vib ? takeVibration(prog, end) : { vibration: null, next: end };
       return {
         step: step({
@@ -386,8 +468,11 @@ function matchBuiltin(prog: number[], i: number): { step: DecodedShowStep; next:
           colorMode: setup.colorMode,
           builtinColorA: setup.a ?? DEFAULT_SHOW_INPUT.builtinColorA,
           builtinColorB: setup.b ?? DEFAULT_SHOW_INPUT.builtinColorB,
+          builtinColorRaw: setup.raw || [],
           builtinRgbA: setup.rgbA ?? DEFAULT_SHOW_INPUT.builtinRgbA,
           builtinRgbB: setup.rgbB ?? DEFAULT_SHOW_INPUT.builtinRgbB,
+          builtinSpread,
+          builtinPeriod,
           vibration: vib.vibration,
         }),
         next: vib.next,
@@ -650,7 +735,7 @@ function decodeShowProgramTemplates(program: number[]): { steps: DecodedShowStep
     i = 5;
   }
   const steps: DecodedShowStep[] = [];
-  const matchers = [matchBlink, matchCrossfade, matchBreathe, matchSpin, matchTwinkle, matchRamp, matchChase, matchBuiltin, matchSimple];
+  const matchers = [matchBlink, matchCrossfade, matchBreathe, matchSpin, matchTwinkle, matchRamp, matchChase, matchBandPulse, matchGradientBuiltin, matchBuiltin, matchSimple];
   while (i < prog.length) {
     let matched: { step: DecodedShowStep; next: number } | null = null;
     for (const match of matchers) {
@@ -679,7 +764,8 @@ function decodeShowProgramTemplates(program: number[]): { steps: DecodedShowStep
       customProgram: custom,
       customHex: bytesToSpacedHex(custom),
     }));
-    notes.push(`Unrecognized program bytes ${bytesToSpacedHex(custom)}`);
+    const unlabeled = splitShowInstructions(custom).some((ins) => ins.kind === 'unknown' || /^unknown\b/i.test(ins.label));
+    if (unlabeled) notes.push(`Unrecognized program bytes ${bytesToSpacedHex(custom)}`);
   }
   return { steps, partyProgramPrefix, partyHex, notes };
 }
@@ -765,7 +851,9 @@ export function decodeShowPacket(payload: number[]): DecodedShowPacket {
     v1,
     program,
     instructions: splitShowInstructions(program),
-    sentence: program.length ? describeShowProgram(program, v0, v1) : '',
+    sentence: program.length
+      ? [describeShowProgram(program, v0, v1), findBandColorSplit(program)?.sentence].filter(Boolean).join(' ')
+      : '',
     steps,
     notes,
   };
@@ -794,7 +882,7 @@ export function decodeShowPaste(raw: string): DecodedShowPaste {
         notes.push('Custom gradient setup packet applied to the next 7F effect.');
         continue;
       }
-      if (pendingGradient && ((s.showType === 'spin' && s.gradientId === 0x7f) || (s.showType === 'builtin' && builtinNeedsGradient(s.builtinId) && s.builtinGradient === 0x7f))) {
+      if (pendingGradient && ((s.showType === 'spin' && isCustomGradientId(s.gradientId)) || (s.showType === 'builtin' && builtinNeedsGradient(s.builtinId) && isCustomGradientId(s.builtinGradient)))) {
         steps.push({ ...s, spinColorA: pendingGradient.a, spinColorB: pendingGradient.b });
         pendingGradient = null;
         continue;

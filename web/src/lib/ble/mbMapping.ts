@@ -1,6 +1,7 @@
 // Dynamic packet/rule JSON — typed incrementally; keep JS-era inference from blocking tsc.
 // @ts-nocheck
 import { DEFAULT_MB_WLED_COLORS, MB_SEG_KEYS, MB_SEGMENT_META, defaultRandomPaletteIndices, normalizeRandomPool, normalizeBlendModeId, bmToBlendModeId, blendModeIdToBm } from './mbConstants';
+import { defaultGradientMap, normalizeGradientMap } from './mbGradients';
 import { activeSegmentsFromPreset, buildRecalledSegment, formatSegRange, withResolvedGlobalCol } from '../wled/capture';
 
 const BYTE_OPS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'maskEq']);
@@ -1059,6 +1060,7 @@ export function createEmptyRule(overrides = {}) {
     ignoreAllOtherRules: false,
     /** When applied, also emit mb_unmatched for capture / Sheets. */
     reportAsUnmatched: false,
+    bandGroup: { mode: 'extract', group: 0 },
     match: createEmptyMatchGroup('all'),
     colorSources: [],
     extract: [],
@@ -1082,7 +1084,9 @@ export const DEFAULT_MB_MAPPING = {
   segmentMaps: [],
   timingModels: defaultTimingModels(),
   defaultPresetId: '',
+  unitNumber: 0,
   colors: [...DEFAULT_MB_WLED_COLORS],
+  gradients: defaultGradientMap(),
   randomPool: {
     paletteIndices: defaultRandomPaletteIndices(),
     custom: [],
@@ -1409,10 +1413,12 @@ export function normalizeExtract(raw) {
     && raw.channelGroup && typeof raw.channelGroup === 'object';
   const hasColorBlend = !isTiming && !isColorSourceBlend && !isFixedColor && !hasChannelGroup
     && raw.colorBlend && typeof raw.colorBlend === 'object';
-  const paletteMap = isTiming || isColorSourceBlend || isFixedColor || hasChannelGroup || hasColorBlend
+  const gradientMap = !(isTiming || isColorSourceBlend || isFixedColor || hasChannelGroup || hasColorBlend)
+    && !!raw.gradientMap;
+  const paletteMap = isTiming || isColorSourceBlend || isFixedColor || hasChannelGroup || hasColorBlend || gradientMap
     ? false
     : !!raw.paletteMap;
-  const curve = (paletteMap || hasChannelGroup || hasColorBlend || isColorSourceBlend || isFixedColor)
+  const curve = (paletteMap || gradientMap || hasChannelGroup || hasColorBlend || isColorSourceBlend || isFixedColor)
     ? null
     : normalizeCurve(raw.curve);
   // Legacy single `target` is ignored (no migration) — prefer `targets[]`.
@@ -1428,8 +1434,11 @@ export function normalizeExtract(raw) {
       : { anchor: normalizeAnchor(raw.anchor) }),
     ...normalizeAnchorExtras(raw),
     bitStart: Number.isFinite(raw.bitStart) ? Math.min(7, Math.max(0, Number(raw.bitStart))) : 0,
-    bitCount: Number.isFinite(raw.bitCount) ? Math.min(32, Math.max(1, Number(raw.bitCount))) : 8,
+    bitCount: gradientMap
+      ? 8
+      : (Number.isFinite(raw.bitCount) ? Math.min(32, Math.max(1, Number(raw.bitCount))) : 8),
     paletteMap,
+    ...(gradientMap ? { gradientMap: true, bitStart: 0 } : {}),
     ...(curve ? { curve } : {}),
     targets,
   };
@@ -1717,6 +1726,14 @@ export function normalizeRuleEffect(raw) {
   };
 }
 
+export const BAND_GROUP_MODES = ['extract', 'fixed', 'random', 'unit'];
+
+export function normalizeBandGroup(raw) {
+  const mode = BAND_GROUP_MODES.includes(raw?.mode) ? raw.mode : 'extract';
+  const group = Number.isFinite(Number(raw?.group)) ? Math.max(0, Math.round(Number(raw.group))) : 0;
+  return { mode, group };
+}
+
 export function normalizeMbRule(raw, index = 0) {
   const d = createEmptyRule();
   if (!raw || typeof raw !== 'object') {
@@ -1730,6 +1747,7 @@ export function normalizeMbRule(raw, index = 0) {
     ignoreLowerPriority: !!(raw.ignoreLowerPriority ?? raw.ignore_lower_priority),
     ignoreAllOtherRules: !!(raw.ignoreAllOtherRules ?? raw.ignore_all_other_rules),
     reportAsUnmatched: !!(raw.reportAsUnmatched ?? raw.report_as_unmatched),
+    bandGroup: normalizeBandGroup(raw.bandGroup),
     match: normalizeConditionNode(raw.match || createEmptyMatchGroup('all')),
     colorSources: normalizeColorSources(raw.colorSources),
     extract: Array.isArray(raw.extract) ? raw.extract.map(normalizeExtract) : [],
@@ -1781,7 +1799,9 @@ export function normalizeMbMapping(raw) {
     segmentMaps,
     timingModels,
     defaultPresetId: typeof raw.defaultPresetId === 'string' ? raw.defaultPresetId : '',
+    unitNumber: Number.isFinite(Number(raw.unitNumber)) ? Math.max(0, Math.min(255, Math.round(Number(raw.unitNumber)))) : 0,
     colors,
+    gradients: normalizeGradientMap(raw.gradients),
     randomPool: normalizeRandomPool(raw.randomPool),
     segments,
     paradeDetection: normalizeParadeDetection(raw.paradeDetection),
@@ -1806,7 +1826,14 @@ export function mbMappingToBlePayload(config) {
     segmentMaps: synced.segmentMaps,
     timingModels: synced.timingModels,
     defaultPresetId: synced.defaultPresetId || '',
+    unitNumber: synced.unitNumber ?? 0,
     colors,
+    gradients: Object.fromEntries(
+      Object.entries(synced.gradients || {}).map(([id, entry]) => [id, {
+        pal: entry?.pal ?? (Array.isArray(entry?.colors) && entry.colors.length ? 5 : -1),
+        colors: Array.isArray(entry?.colors) ? entry.colors.slice(0, 3) : [],
+      }]),
+    ),
     randomPool: {
       palettes: synced.randomPool.paletteIndices,
       custom: (synced.randomPool.custom || []).map(c => ({
@@ -1963,6 +1990,7 @@ export function compactRule(rule) {
   if (!next.ignoreLowerPriority) delete next.ignoreLowerPriority;
   if (!next.ignoreAllOtherRules) delete next.ignoreAllOtherRules;
   if (!next.reportAsUnmatched) delete next.reportAsUnmatched;
+  if (!next.bandGroup || next.bandGroup.mode === 'extract') delete next.bandGroup;
   // Drop JSON null anchors — firmware must use absolute offset; `"anchor":null`
   // has historically been mis-read as an empty object on some ArduinoJson paths.
   return compactAnchorsDeep(stripNullAnchors(next));

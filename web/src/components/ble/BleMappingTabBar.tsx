@@ -7,6 +7,7 @@ export function BleMappingTabBar({ active, onChange }) {
     { id: 'timingModels', label: 'Timing Models' },
     { id: 'show', label: 'Show Mode' },
     { id: 'colors', label: 'BLE Colors' },
+    { id: 'gradients', label: 'Gradients' },
     { id: 'general', label: 'General' },
   ];
   return (

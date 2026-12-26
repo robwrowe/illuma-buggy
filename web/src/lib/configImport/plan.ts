@@ -792,6 +792,7 @@ export function exportSelection(incoming: AppData, selection: Selection): any {
     if (out.mbMapping) {
       delete out.mbMapping.defaultPresetId;
       delete out.mbMapping.colors;
+      delete out.mbMapping.gradients;
       delete out.mbMapping.randomPool;
       delete out.mbMapping.paradeDetection;
     }

@@ -17,6 +17,10 @@ import { bytesToHex, parseHexToBytes, startShow } from '../../lib/ble/wandSimCli
 import { useWandLabUiState } from '../../lib/ble/wandLabUiState';
 import { decodeShowPaste, type DecodedShowPacket } from '../../lib/ble/mbShowDecode';
 import { splitShowInstructions } from '../../lib/ble/mbInstructions';
+import {
+  bandGroupForUnit,
+  findBandColorSplit,
+} from '../../lib/ble/mbBandGroups';
 import { WandLabShowEffectFields } from './WandLabShowEffectFields';
 import {
   CC_MODES,
@@ -117,6 +121,7 @@ export function WandLabShowBuilderTab({
   const [decodePaste, setDecodePaste] = useState('');
   const [decodeNotes, setDecodeNotes] = useState<string[]>([]);
   const [decodedPackets, setDecodedPackets] = useState<DecodedShowPacket[]>([]);
+  const [bandUnit, setBandUnit] = useState(0);
   const [draftName, setDraftName] = useState('');
   const [draftLong, setDraftLong] = useState('');
   const [draftAdv, setDraftAdv] = useState('');
@@ -401,9 +406,29 @@ export function WandLabShowBuilderTab({
                 ))}
               </Stack>
             )}
-            {decodedPackets.map((pkt, pktIndex) => (
+            {decodedPackets.map((pkt, pktIndex) => {
+              const split = findBandColorSplit(pkt.program);
+              const chosen = bandGroupForUnit(split, bandUnit);
+              return (
               <Stack key={`decoded-${pktIndex}`} gap={4} mb="sm">
-                {pkt.sentence && <Text size="sm">{pkt.sentence}</Text>}
+                {split && (
+                  <Field label="Band group">
+                    <SearchableSelect
+                      value={String(chosen?.index ?? 0)}
+                      allowEmpty={false}
+                      onChange={(v) => {
+                        const group = split.groups[Number(v)] || split.groups[0];
+                        if (group) setBandUnit(group.from);
+                      }}
+                      options={split.groups.map((g) => ({
+                        value: String(g.index),
+                        label: `Group ${g.index}: ${g.name} (unit ${g.from}–${g.to})`,
+                        searchText: `${g.name} ${g.from} ${g.to}`,
+                      }))}
+                    />
+                  </Field>
+                )}
+                {pkt.sentence && <Text size="sm">{pkt.sentence}{chosen ? ` Band group ${chosen.index}: ${chosen.name}.` : ''}</Text>}
                 <Text size="xs" c="dimmed">
                   Timing v0 {pkt.v0.toString(16).toUpperCase().padStart(2, '0')} · v1 {pkt.v1.toString(16).toUpperCase().padStart(2, '0')}
                   {` · ${(decodeShowTiming(pkt.v0, pkt.v1).durationMs / 1000).toFixed(1)} s`}
@@ -414,7 +439,8 @@ export function WandLabShowBuilderTab({
                   </Text>
                 ))}
               </Stack>
-            ))}
+              );
+            })}
           </Accordion.Panel>
         </Accordion.Item>
 
@@ -537,6 +563,31 @@ export function WandLabShowBuilderTab({
             <Button size="xs" variant="default" onClick={() => setSteps([...steps, makeShowStep({ showType: 'solid', waitBeforeMs: 1000 })])}>
               Add effect
             </Button>
+            {(() => {
+              const split = findBandColorSplit(program);
+              const chosen = bandGroupForUnit(split, bandUnit);
+              if (!split) return null;
+              return (
+                <Stack gap={4} mt="sm">
+                  <Field label="Band group">
+                    <SearchableSelect
+                      value={String(chosen?.index ?? 0)}
+                      allowEmpty={false}
+                      onChange={(v) => {
+                        const group = split.groups[Number(v)] || split.groups[0];
+                        if (group) setBandUnit(group.from);
+                      }}
+                      options={split.groups.map((g) => ({
+                        value: String(g.index),
+                        label: `Group ${g.index}: ${g.name} (unit ${g.from}–${g.to})`,
+                        searchText: `${g.name} ${g.from} ${g.to}`,
+                      }))}
+                    />
+                  </Field>
+                  <Text size="sm">{split.sentence}{chosen ? ` Band group ${chosen.index}: ${chosen.name}.` : ''}</Text>
+                </Stack>
+              );
+            })()}
           </Accordion.Panel>
         </Accordion.Item>
 

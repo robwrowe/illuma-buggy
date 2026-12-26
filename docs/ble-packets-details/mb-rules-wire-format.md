@@ -124,6 +124,18 @@ New instruction leaves:
 
 Extracts, color sources, and timing may set `"instruction": "0F"` plus a byte index inside that instruction. Show timing may set `"source": "e9Show"` to read the E9 record's `v1` byte (`v0` is the previous byte).
 
+Band-dependent packets (`89 83 xx` or `D0 4D 83`) may set `rule.bandGroup`:
+
+```json
+{ "mode": "fixed", "group": 0 }
+{ "mode": "random" }
+{ "mode": "unit" }
+```
+
+`extract` / omitted keeps the packet colour extract. Mapping-level `unitNumber` (0–255) is the configured unit used by `"mode": "unit"`.
+
+A packet extract may set `"gradientMap": true` with `bitCount` 8. The raw byte is a gradient id. Mapping-level `gradients` is keyed by decimal id (`"128"` for `0x80`, plus custom `127`, `254`, and `255`). Each entry stores a WLED palette index (`pal`, or `-1` to leave the palette) and up to three hex `colors`. On apply, a mapped id writes that palette and those colours onto the extract targets. An unmapped id leaves the segment look unchanged.
+
 ---
 
 ## 4. `segmentMaps[].ledmap`

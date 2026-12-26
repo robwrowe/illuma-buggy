@@ -13,17 +13,18 @@ import {
 } from '@mantine/core';
 import { Field } from '../shared/Field';
 import { SearchableSelect } from '../shared/SearchableSelect';
+import { GradientSelect } from './GradientSelect';
 import {
   BUILTIN_EFFECTS,
   COLOR_MODES,
   COLOR_OFFSET_PRESETS,
-  GRADIENTS,
   LED_MASKS,
   SHOW_TYPES,
   VIBRATION_PATTERNS,
   buildRampTail,
   builtinNeedsColors,
   builtinNeedsGradient,
+  isCustomGradientId,
   colorOffsetFromPercent,
   colorOffsetIsLinked,
   colorOffsetLabel,
@@ -723,27 +724,62 @@ export function WandLabShowEffectFields({
         </Stack>
       )}
 
+      {showType === 'bandPulse' && (
+        <Stack gap="sm">
+          <Field label="Gradient">
+            <GradientSelect
+              value={form.builtinGradient}
+              onChange={(builtinGradient) => onChange({ builtinGradient })}
+            />
+          </Field>
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <Field label="Oscillator mode">
+              <TextInput type="number" min={0} max={255} value={form.bandPulseOscMode} onChange={(e) => onChange({ bandPulseOscMode: parseInt(e.target.value, 10) || 0 })} />
+            </Field>
+            <Field label="Oscillator period">
+              <TextInput type="number" min={0} max={255} value={form.bandPulseOscPeriod} onChange={(e) => onChange({ bandPulseOscPeriod: parseInt(e.target.value, 10) || 0 })} />
+            </Field>
+          </SimpleGrid>
+          <Text size="xs" c="dimmed">
+            Band number selects the gradient position, so different bands land on different colours of this table.
+          </Text>
+        </Stack>
+      )}
+
       {showType === 'builtin' && (
         <Stack gap="sm">
           <Field label="Built-in">
             <SearchableSelect
               value={String(form.builtinId)}
               allowEmpty={false}
-              onChange={(v) => onChange({ builtinId: Number(v) })}
+              onChange={(v) => {
+                const builtinId = Number(v);
+                onChange({
+                  builtinId,
+                  builtinTailExplicit: true,
+                  builtinHasOsc: true,
+                  builtinRotate: true,
+                  builtinOscMode: builtinId === 0x97 ? 0x05 : 0x06,
+                  builtinOscPeriod: builtinId === 0x97 ? 0x20 : 0x37,
+                  builtinStep: builtinId === 0x97 ? 0x00 : 0x25,
+                  builtinSpread: 0x40,
+                  builtinPeriod: 0x03,
+                  builtinColorRaw: [],
+                  inlineGradientSetup: [],
+                });
+              }}
               options={BUILTIN_EFFECTS.map((e) => ({ value: String(e.id), label: e.label, searchText: e.label }))}
             />
           </Field>
           {builtinNeedsGradient(form.builtinId) && (
             <>
               <Field label="Gradient">
-                <SearchableSelect
-                  value={String(form.builtinGradient)}
-                  allowEmpty={false}
-                  onChange={(v) => onChange({ builtinGradient: Number(v) })}
-                  options={GRADIENTS.map((g) => ({ value: String(g.id), label: g.label, searchText: g.label }))}
+                <GradientSelect
+                  value={form.builtinGradient}
+                  onChange={(builtinGradient) => onChange({ builtinGradient })}
                 />
               </Field>
-              {form.builtinGradient === 0x7f && (
+              {isCustomGradientId(form.builtinGradient) && !form.inlineGradientSetup?.length && (
                 <>
                   <RgbFields label="Custom color A" value={form.spinColorA} onChange={(spinColorA) => onChange({ spinColorA })} max={255} />
                   <RgbFields label="Custom color B" value={form.spinColorB} onChange={(spinColorB) => onChange({ spinColorB })} max={255} />
@@ -752,16 +788,55 @@ export function WandLabShowEffectFields({
                   </Text>
                 </>
               )}
+              {!!form.inlineGradientSetup?.length && (
+                <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                  <Field label="Custom color A">
+                    <SearchableSelect value={palValue(form.builtinColorA)} allowEmpty={false} onChange={(v) => onChange({ builtinColorA: Number(v), inlineGradientSetup: [] })} options={PAL_OPTS} />
+                  </Field>
+                  <Field label="Custom color B">
+                    <SearchableSelect value={palValue(form.builtinColorB)} allowEmpty={false} onChange={(v) => onChange({ builtinColorB: Number(v), inlineGradientSetup: [] })} options={PAL_OPTS} />
+                  </Field>
+                </SimpleGrid>
+              )}
+              {(form.builtinId === 0x96 || form.builtinId === 0x97) && (
+                <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                  <Field label="Oscillator mode">
+                    <TextInput type="number" min={0} max={255} value={form.builtinOscMode} onChange={(e) => onChange({ builtinTailExplicit: true, builtinHasOsc: true, builtinOscMode: parseInt(e.target.value, 10) || 0 })} />
+                  </Field>
+                  <Field label="Oscillator period">
+                    <TextInput type="number" min={0} max={255} value={form.builtinOscPeriod} onChange={(e) => onChange({ builtinTailExplicit: true, builtinHasOsc: true, builtinOscPeriod: parseInt(e.target.value, 10) || 0 })} />
+                  </Field>
+                  <Field label="Gradient step">
+                    <TextInput type="number" min={0} max={255} value={form.builtinStep ?? ''} onChange={(e) => onChange({ builtinTailExplicit: true, builtinStep: e.target.value === '' ? null : (parseInt(e.target.value, 10) || 0) })} />
+                  </Field>
+                  <Checkbox
+                    mt="lg"
+                    label="Rotate picture"
+                    checked={form.builtinRotate !== false}
+                    onChange={(e) => onChange({ builtinTailExplicit: true, builtinRotate: e.currentTarget.checked })}
+                  />
+                </SimpleGrid>
+              )}
             </>
+          )}
+          {form.builtinId === 0xa5 && (
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <Field label="Spread">
+                <TextInput type="number" min={0} max={255} value={form.builtinSpread} onChange={(e) => onChange({ builtinSpread: parseInt(e.target.value, 10) || 0 })} />
+              </Field>
+              <Field label="Period">
+                <TextInput type="number" min={0} max={255} value={form.builtinPeriod} onChange={(e) => onChange({ builtinPeriod: parseInt(e.target.value, 10) || 0 })} />
+              </Field>
+            </SimpleGrid>
           )}
           {builtinNeedsColors(form.builtinId) && form.builtinId !== 0xae && colorMode === 'palette' && (
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <Field label={form.builtinId === 0x95 || form.builtinId === 0xab ? 'Color' : 'Color A'}>
-                <SearchableSelect value={palValue(form.builtinColorA)} allowEmpty={false} onChange={(v) => onChange({ builtinColorA: Number(v) })} options={PAL_OPTS} />
+                <SearchableSelect value={palValue(form.builtinColorA)} allowEmpty={false} onChange={(v) => onChange({ builtinColorA: Number(v), builtinColorRaw: [] })} options={PAL_OPTS} />
               </Field>
               {form.builtinId !== 0x95 && form.builtinId !== 0xab && (
                 <Field label="Color B">
-                  <SearchableSelect value={palValue(form.builtinColorB)} allowEmpty={false} onChange={(v) => onChange({ builtinColorB: Number(v) })} options={PAL_OPTS} />
+                  <SearchableSelect value={palValue(form.builtinColorB)} allowEmpty={false} onChange={(v) => onChange({ builtinColorB: Number(v), builtinColorRaw: [] })} options={PAL_OPTS} />
                 </Field>
               )}
             </SimpleGrid>
@@ -838,11 +913,9 @@ export function WandLabShowEffectFields({
         <Stack gap="sm">
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <Field label="Gradient">
-              <SearchableSelect
-                value={String(form.gradientId)}
-                allowEmpty={false}
-                onChange={(v) => onChange({ gradientId: Number(v) })}
-                options={GRADIENTS.map((g) => ({ value: String(g.id), label: g.label, searchText: g.label }))}
+              <GradientSelect
+                value={form.gradientId}
+                onChange={(gradientId) => onChange({ gradientId })}
               />
             </Field>
             <Field label="Direction">
@@ -857,7 +930,7 @@ export function WandLabShowEffectFields({
               />
             </Field>
           </SimpleGrid>
-          {form.gradientId === 0x7f && (
+          {isCustomGradientId(form.gradientId) && (
             <>
               <RgbFields label="Custom color A" value={form.spinColorA} onChange={(spinColorA) => onChange({ spinColorA })} max={255} />
               <RgbFields label="Custom color B" value={form.spinColorB} onChange={(spinColorB) => onChange({ spinColorB })} max={255} />

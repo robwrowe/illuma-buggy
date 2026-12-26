@@ -116,6 +116,8 @@ void applyParsedDisneyPacket(const ParsedDisneyPacket& pkt) {
 
   if (!payload || plen == 0) return;
 
+  noteMbCustomGradientSetup(payload, plen);
+
   if (pkt.kind == DisneyPacketKind::C4_EXPERIENCE) {
     notifySwDebug("c4_experience", payload, plen);
   } else if (pkt.kind == DisneyPacketKind::C0_BAND_REPLY) {

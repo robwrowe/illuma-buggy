@@ -24,6 +24,9 @@ int findMatchingRule(const uint8_t* payload, size_t plen, const JsonArray& rules
 
 void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t plen);
 
+/** Remember colors from a custom-gradient setup packet (opcode 28 or 29). */
+void noteMbCustomGradientSetup(const uint8_t* payload, size_t plen);
+
 /** Look up a rule object by id in the live rules cache. Null if missing. */
 JsonObject findRuleById(const char* ruleId);
 /**

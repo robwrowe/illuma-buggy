@@ -109,7 +109,7 @@ export const SECTION_LABEL: Record<SectionId, string> = {
 export const SECTION_HINT: Partial<Record<SectionId, string>> = {
   behavior: 'Override-on-zone, preset apply, transition, Starlight and MagicBand timeouts.',
   showSettings: 'Show timing defaults. Per-show instance overrides are left out.',
-  mbSettings: 'Default preset, fade-to-black preset, 32-color palette, random pool, parade detection.',
+  mbSettings: 'Default preset, fade-to-black preset, 32-color palette, gradient map, random pool, parade detection.',
   mbRegionalSegments: 'Legacy regional layout. Replaced as a whole.',
   wandLab: 'Simulator IP, Wand Lab log, and the MagicBand pool. Left unchecked unless you opt in.',
 };
@@ -482,6 +482,7 @@ export function offeredFromRaw(raw: unknown): { kinds: ItemKind[]; sections: Sec
     || (!!mb && (
       hasOwn(mb, 'defaultPresetId')
       || hasOwn(mb, 'colors')
+      || hasOwn(mb, 'gradients')
       || hasOwn(mb, 'randomPool')
       || hasOwn(mb, 'paradeDetection')
     ));
@@ -596,6 +597,7 @@ export function applySections(
       next.ftbPresetId = mapPreset(rewritten.ftbPresetId || '');
       patch.defaultPresetId = mapPreset(rewritten.defaultPresetId || '');
       if (source.mbMapping?.colors) patch.colors = source.mbMapping.colors;
+      if (source.mbMapping?.gradients) patch.gradients = source.mbMapping.gradients;
       if (source.mbMapping?.randomPool) patch.randomPool = source.mbMapping.randomPool;
       if (source.mbMapping?.paradeDetection) patch.paradeDetection = source.mbMapping.paradeDetection;
     }

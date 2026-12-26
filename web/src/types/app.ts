@@ -225,6 +225,7 @@ export interface MbMapping {
   timingModels: unknown[];
   defaultPresetId: string;
   colors: string[];
+  gradients?: Record<string, { pal: number; colors: string[] }>;
   randomPool: {
     paletteIndices: number[];
     custom: { id: string; name: string; hex: string }[];

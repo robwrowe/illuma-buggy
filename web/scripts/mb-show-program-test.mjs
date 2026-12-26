@@ -21,7 +21,9 @@ import {
   nextMarker,
   parseHexBytes,
   wrapShowPacket,
+  GRADIENTS,
   buildShowProgramsFromSteps,
+  closeEnoughWled,
   buildRampTail,
   parseRampTail,
   colorOffsetFromPercent,
@@ -33,7 +35,8 @@ import {
 } from '../src/lib/ble/mbShowProgram.ts';
 import { mbPaletteOptions } from '../src/lib/ble/mbConstants.ts';
 import { decodeShowPaste, decodeShowPacket } from '../src/lib/ble/mbShowDecode.ts';
-import { splitShowInstructions } from '../src/lib/ble/mbInstructions.ts';
+import { splitShowInstructions, labelShowInstruction } from '../src/lib/ble/mbInstructions.ts';
+import { findBandColorSplit } from '../src/lib/ble/mbBandGroups.ts';
 import { disneyPayload, hexToBytes } from '../src/lib/ble/e9Decode.ts';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -468,6 +471,81 @@ assert(
   ),
   'E4 32-bit filter',
 );
+
+assert(GRADIENTS.filter((g) => g.id >= 0x80 && g.id <= 0xa3).length === 36, 'gradient picker lists 80-A3');
+assert(GRADIENTS.some((g) => g.id === 0x8a) && GRADIENTS.some((g) => g.id === 0xa3), 'missing gradients 8A and A3 are present');
+
+function section4Unknown(rows, label) {
+  let bad = 0;
+  for (const row of rows) {
+    const decoded = decodeShowPacket(disneyPayload(hexToBytes(row.payload)));
+    for (const ins of decoded.instructions) {
+      const o = ins.bytes[0];
+      const section4 = (o >= 0x80 && o <= 0x8f) || (o >= 0xa0 && o <= 0xaf)
+        || (o >= 0x44 && o <= 0x47) || o === 0x01 || o === 0x0c || (o >= 0xd0 && o <= 0xd2);
+      if (section4 && /unknown/i.test(ins.label)) bad += 1;
+    }
+  }
+  assert(bad === 0, `${label} section-4 opcodes have no unknown label`);
+}
+section4Unknown(codes284, '284 supplied codes');
+section4Unknown(vectors418, '418 unique captures');
+
+const split51 = decodeShowPaste('E100E914004FD037F0D23D0213060EF58983510EE40C80BB');
+assert(split51.packets[0].sentence.includes('About 63% of bands show blue, the rest red'), '89 83 51 describes colour groups');
+assert(labelShowInstruction(parseHexBytes('898351')).includes('band number < 162'), '89 83 51 condition label');
+const splitGrad = decodeShowPaste('E100E91200184896D00E86D04D83D037F0D13D050AB0');
+assert(splitGrad.packets[0].sentence.includes('red') && splitGrad.packets[0].sentence.includes('white') && splitGrad.packets[0].sentence.includes('blue'), 'D0 4D 83 describes gradient colour groups');
+assert(findBandColorSplit(splitGrad.packets[0].program)?.groups.length === 3, 'D0 4D 83 has three colour groups');
+assert(labelShowInstruction(parseHexBytes('D04D83')).includes('band number'), 'D0 4D 83 names the band-number register read');
+assert(labelShowInstruction(parseHexBytes('0100')).includes('random'), '01 00 sets a new random band number');
+assert(labelShowInstruction(parseHexBytes('0C80')).includes('clock'), '0C 80 sets the clock');
+assert(labelShowInstruction(parseHexBytes('A0')).includes('clock'), 'A0 sets clock to 0');
+assert(
+  labelShowInstruction(parseHexBytes('D4100C0D0A0B11')).includes('gradient set 1, hard steps')
+    && labelShowInstruction(parseHexBytes('D4100C0D0A0B11')).includes('off'),
+  'D4 10 names per-LED colour sources',
+);
+
+function assertRoundTrip(hexText, label, check) {
+  const decoded = decodeShowPaste(hexText);
+  const packet = decoded.packets[0];
+  assert(packet && decoded.steps.length === 1, `${label} decodes as one effect`);
+  assert(decoded.steps[0].showType !== 'instructions', `${label} is not a raw instruction list`);
+  check(decoded.steps[0], packet);
+  const rebuilt = buildShowProgram({ ...DEFAULT_SHOW_INPUT, ...decoded.steps[0] });
+  assert(bytesEq(rebuilt, packet.program), `${label} rebuilds captured bytes`);
+}
+
+assertRoundTrip('e90b000f0f5c5d48a5d1653205', 'A5 variable tail', (step) => {
+  assert(step.builtinId === 0xa5, 'A5 builtin id');
+  assert(step.builtinColorA === 0x1c && step.builtinColorB === 0x1d, 'A5 palette colours');
+  assert(step.builtinSpread === 0x32 && step.builtinPeriod === 0x05, 'A5 spread and period');
+  assert(step.vibration == null, 'A5 packet has no vibration byte');
+});
+assertRoundTrip('e91000034896d00e84d146060330d04e07b0', '96 variable tail', (step) => {
+  assert(step.builtinId === 0x96 && step.builtinGradient === 0x84, '96 gradient 84');
+  assert(step.builtinOscMode === 0x06 && step.builtinOscPeriod === 0x03, '96 oscillator');
+  assert(step.builtinStep === 0x07 && step.builtinRotate, '96 step and rotate');
+});
+assertRoundTrip('e91000194897d00e8ed146060f30d04e1fb0', '97 variable tail', (step) => {
+  assert(step.builtinId === 0x97 && step.builtinGradient === 0x8e, '97 gradient 8E');
+  assert(step.builtinOscMode === 0x06 && step.builtinOscPeriod === 0x0f, '97 oscillator');
+  assert(step.builtinStep === 0x1f, '97 gradient step');
+});
+assertRoundTrip('e91200a329040e160f044897d00effd1460625b0', '97 custom gradient setup', (step) => {
+  assert(step.builtinId === 0x97 && step.builtinGradient === 0xff, '97 custom gradient FF');
+  assert(step.builtinColorA === 0x16 && step.builtinColorB === 0x04, '29 setup colours');
+  assert(step.builtinOscPeriod === 0x25 && step.builtinRotate === false && step.builtinStep == null, '97 short tail');
+  assert(bytesEq(step.inlineGradientSetup, parseHexBytes('29040E160F04')), '29 setup bytes kept');
+});
+assertRoundTrip('e100e91200114896d00e8bd04d83d037f0d13d0504b0', 'band-position pulse', (step) => {
+  assert(step.showType === 'bandPulse', 'pulse family step');
+  assert(step.builtinGradient === 0x8b, 'pulse gradient 8B');
+  assert(step.bandPulseOscMode === 0x05 && step.bandPulseOscPeriod === 0x04, 'pulse oscillator');
+});
+assert(labelShowInstruction(parseHexBytes('29040E160F04')).includes('custom gradient'), '0x29 labels custom gradient setup');
+assert(closeEnoughWled('bandPulse', parseHexBytes('4896D00E8BD04D83D037F0D13D0504')) === 'Pulse', 'band pulse family is Pulse');
 
 if (failed) {
   console.error(`\n${failed} failed`);

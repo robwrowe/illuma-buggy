@@ -67,6 +67,7 @@ import {
   normalizeStartTransition,
   normalizeStopTransition,
   reindexRulePriorities,
+  normalizeBandGroup,
   SEGMENT_FIELD_PRESETS,
   segmentLabel,
   shortRuleId,
@@ -85,7 +86,14 @@ import {
   previewExtracts,
   previewPacketAgainstRules,
   resolveOffsetOrAnchor,
+  customGradientSetupFromPayload,
 } from '../../lib/ble/e9Decode';
+import {
+  bandGroupForUnit,
+  findBandColorSplitFromPayload,
+  unitForBandGroup,
+} from '../../lib/ble/mbBandGroups';
+import { isCustomGradientId } from '../../lib/ble/mbGradients';
 import { parseCapturePaste } from '../../lib/ble/captureImport';
 import { sendHex, stripCompanyId } from '../../lib/ble/wandSimClient';
 import { rgbToHex } from '../../lib/utils';
@@ -2100,9 +2108,11 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
           ? 'channelGroup'
           : extract.colorBlend
             ? 'colorBlend'
-            : extract.paletteMap
-              ? 'palette'
-              : 'curve';
+            : extract.gradientMap
+              ? 'gradient'
+              : extract.paletteMap
+                ? 'palette'
+                : 'curve';
   const blendWeightSum = colorSourceBlendWeightSum(blend);
   const blendWeightOk = Math.abs(blendWeightSum - 100) < 0.5;
   const title = extract.name?.trim() ? extract.name.trim() : 'Packet extract';
@@ -2128,9 +2138,11 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
             ? `${blend.length} src · ${blendWeightSum.toFixed(0)}%`
             : extractMode === 'colorBlend'
               ? `ratio ${colorBlend.ratio?.mode || 'fixed'}`
-              : extractMode === 'palette'
-                ? 'palette'
-                : curve.type || 'curve',
+              : extractMode === 'gradient'
+                ? 'gradient'
+                : extractMode === 'palette'
+                  ? 'palette'
+                  : curve.type || 'curve',
     `${targets.length} target${targets.length === 1 ? '' : 's'}`,
   ].join(' · ');
 
@@ -2164,6 +2176,24 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
     }
     if (mode === 'palette') {
       const rest = { ...extract, source: 'payloadBits', paletteMap: true };
+      delete rest.curve;
+      delete rest.gradientMap;
+      delete rest.channelGroup;
+      delete rest.colorBlend;
+      delete rest.blend;
+      delete rest.value;
+      onChange(rest);
+      return;
+    }
+    if (mode === 'gradient') {
+      const rest = {
+        ...extract,
+        source: 'payloadBits',
+        paletteMap: false,
+        gradientMap: true,
+        bitStart: 0,
+        bitCount: 8,
+      };
       delete rest.curve;
       delete rest.channelGroup;
       delete rest.colorBlend;
@@ -2234,6 +2264,7 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
       return;
     }
     const rest = { ...extract, source: 'payloadBits', paletteMap: false, curve };
+    delete rest.gradientMap;
     delete rest.channelGroup;
     delete rest.colorBlend;
     delete rest.blend;
@@ -2301,6 +2332,7 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
           data={[
             { label: 'Fixed', value: 'fixedColor' },
             { label: 'Palette', value: 'palette' },
+            { label: 'Gradient', value: 'gradient' },
             { label: 'Curve', value: 'curve' },
             { label: 'RGB', value: 'channelGroup' },
             { label: 'Named source', value: 'namedSource' },
@@ -2384,6 +2416,11 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
             />
 
             <OffsetOrAnchorField node={extract} onPatch={(p) => set(p)} />
+            {extractMode === 'gradient' && (
+              <Text size="xs" c="dimmed">
+                Reads the gradient byte. Built-in ids use Settings → Gradients. Custom ids 7F, FE, and FF extract colors from a 29 or 28 setup in this packet, or from the previous 28 setup packet. An unmapped id leaves the strip look unchanged.
+              </Text>
+            )}
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <NumberInput
                 label="Bit Start"
@@ -2983,6 +3020,29 @@ function RuleCard({
             checked={!!rule.reportAsUnmatched}
             onChange={(e) => onChange({ ...rule, reportAsUnmatched: e.target.checked })}
           />
+          <SearchableSelect
+            label="Band colour choice"
+            size="xs"
+            value={normalizeBandGroup(rule.bandGroup).mode}
+            allowEmpty={false}
+            onChange={(mode) => onChange({ ...rule, bandGroup: { ...normalizeBandGroup(rule.bandGroup), mode } })}
+            options={[
+              { value: 'extract', label: 'Use the packet colour', searchText: 'extract packet' },
+              { value: 'fixed', label: 'Fixed band group', searchText: 'fixed group' },
+              { value: 'random', label: 'Random per show', searchText: 'random' },
+              { value: 'unit', label: 'Configured unit number', searchText: 'unit number' },
+            ]}
+          />
+          {normalizeBandGroup(rule.bandGroup).mode === 'fixed' && (
+            <NumberInput
+              label="Fixed group index"
+              size="xs"
+              min={0}
+              max={9}
+              value={normalizeBandGroup(rule.bandGroup).group}
+              onChange={(v) => onChange({ ...rule, bandGroup: { mode: 'fixed', group: Number(v) || 0 } })}
+            />
+          )}
           <SearchableSelect
             label="Preset"
             size="xs"
@@ -3702,6 +3762,14 @@ function RuleCard({
 
 function formatExtractValueLabel(ex) {
   if (!ex) return '';
+  if (ex.gradientMap) {
+    const colors = (ex.gradientColors || []).filter(Boolean);
+    const hex = colors.length
+      ? colors.join(' ')
+      : (ex.rgb ? rgbToHex(ex.rgb[0], ex.rgb[1], ex.rgb[2]) : '');
+    const pal = ex.paletteIndex != null && ex.paletteIndex >= 0 ? ` · pal ${ex.paletteIndex}` : '';
+    return hex ? `gradient ${ex.raw}${pal} · ${hex}` : `gradient ${ex.raw}`;
+  }
   if (ex.rgb) {
     const hex = rgbToHex(ex.rgb[0], ex.rgb[1], ex.rgb[2]);
     if (ex.paletteIndex != null) return `pal ${ex.paletteIndex} · ${hex}`;
@@ -3731,7 +3799,14 @@ function formatPreviewStatus(p) {
 
 function formatPreviewExtractsCell(p) {
   const parts = [];
-  for (const cs of p.colorSources || []) {
+  if (p.bandColors?.groups?.length) {
+    const chosen = p.bandColors.chosenIndex;
+    const listed = p.bandColors.groups
+      .map((g) => `${g.name} ${g.hex}${chosen === g.index ? ' (this band)' : ''}`)
+      .join(', ');
+    parts.push(`band colors ${listed}`);
+  }
+  for (const cs of previewColorSourcesForRow(p)) {
     const hex = cs.rgb ? rgbToHex(cs.rgb[0], cs.rgb[1], cs.rgb[2]) : '#000000';
     parts.push(`${cs.name || 'color'} ${hex}`);
   }
@@ -3796,11 +3871,25 @@ async function copyTextToClipboard(text) {
   }
 }
 
+function previewColorSourcesForRow(row) {
+  const sources = row?.colorSources || [];
+  if (!row?.bandColors?.groups?.length) return sources;
+  const replaced = new Set(
+    (row.extracts || [])
+      .filter((ex) => ex?.rgb)
+      .map((ex) => ex.name)
+      .filter(Boolean),
+  );
+  return sources.filter((cs) => !replaced.has(cs.name));
+}
+
 /** Compact color + extract readout for coverage preview rows. */
-function PreviewPacketExtracts({ colorSources = [], extracts = [] }) {
-  const hasColors = (colorSources || []).length > 0;
+function PreviewPacketExtracts({ colorSources = [], extracts = [], bandColors = null }) {
+  const visibleSources = previewColorSourcesForRow({ colorSources, extracts, bandColors });
+  const hasBandColors = !!bandColors?.groups?.length;
+  const hasColors = visibleSources.length > 0;
   const hasExtracts = (extracts || []).length > 0;
-  if (!hasColors && !hasExtracts) {
+  if (!hasBandColors && !hasColors && !hasExtracts) {
     return (
       <Text size="xs" c="dimmed">
         —
@@ -3809,9 +3898,22 @@ function PreviewPacketExtracts({ colorSources = [], extracts = [] }) {
   }
   return (
     <Stack gap={4}>
+      {hasBandColors && (
+        <Group gap={6} wrap="wrap">
+          {bandColors.groups.map((g) => (
+            <Group key={`band-${g.index}`} gap={4} wrap="nowrap">
+              <ColorSwatch colors={[g.hex]} size={12} />
+              <Text size="xs" ff="monospace" fw={bandColors.chosenIndex === g.index ? 700 : 400}>
+                {g.name} {g.hex}
+                {bandColors.chosenIndex === g.index ? ' · this band' : ''}
+              </Text>
+            </Group>
+          ))}
+        </Group>
+      )}
       {hasColors && (
         <Group gap={6} wrap="wrap">
-          {(colorSources || []).map((cs) => {
+          {visibleSources.map((cs) => {
             const hex = cs.rgb ? rgbToHex(cs.rgb[0], cs.rgb[1], cs.rgb[2]) : '#000000';
             return (
               <Group key={`cs-${cs.name}`} gap={4} wrap="nowrap">
@@ -3825,12 +3927,14 @@ function PreviewPacketExtracts({ colorSources = [], extracts = [] }) {
         </Group>
       )}
       {(extracts || []).map((ex, i) => {
+        const swatches = (ex.gradientColors || []).filter(Boolean);
         const hex = ex.rgb ? rgbToHex(ex.rgb[0], ex.rgb[1], ex.rgb[2]) : null;
+        const colors = swatches.length ? swatches : (hex ? [hex] : []);
         return (
           <Group key={`ex-${ex.name || i}`} gap={6} wrap="nowrap" align="flex-start">
-            {hex ? (
+            {colors.length ? (
               <Box mt={2}>
-                <ColorSwatch colors={[hex]} size={12} />
+                <ColorSwatch colors={colors} size={12} />
               </Box>
             ) : (
               <Box w={12} />
@@ -3859,6 +3963,34 @@ function matchingIdsForRow(p) {
   return p?.ruleId ? [p.ruleId] : [];
 }
 
+function hexToRgbLocal(hex) {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+
+function applyBandPreview(bytes, extracts, unit) {
+  const split = findBandColorSplitFromPayload(bytes);
+  const chosen = bandGroupForUnit(split, unit);
+  const rgb = chosen ? hexToRgbLocal(chosen.hex) : null;
+  if (!rgb) return extracts;
+  return (extracts || []).map((ex) => (ex?.rgb ? { ...ex, rgb } : ex));
+}
+
+function bandColorsForPreview(bytes, rule, unit) {
+  const band = normalizeBandGroup(rule?.bandGroup);
+  if (!rule || band.mode === 'extract') return null;
+  const split = findBandColorSplitFromPayload(bytes);
+  if (!split?.groups?.length) return null;
+  let chosenUnit = unit;
+  if (band.mode === 'fixed') chosenUnit = unitForBandGroup(split, band.group);
+  const chosen = band.mode === 'random' ? null : bandGroupForUnit(split, chosenUnit);
+  return {
+    groups: split.groups.map((g) => ({ index: g.index, name: g.name, hex: g.hex })),
+    chosenIndex: chosen ? chosen.index : null,
+    mode: band.mode,
+  };
+}
+
 function emptyRuleHitCounts(rules) {
   const counts = {};
   for (const r of rules || []) {
@@ -3870,11 +4002,13 @@ function emptyRuleHitCounts(rules) {
 function LivePreview({
   rules,
   colors,
+  gradients,
   selectedRuleId,
   segmentMaps,
   timingModels,
   simIp = '',
   onPreviewCounts,
+  unitNumber = 0,
 }) {
   const navigate = useNavigate();
   const [paste, setPaste] = useState('');
@@ -3887,6 +4021,7 @@ function LivePreview({
   const [debugRuleFilter, setDebugRuleFilter] = useState<string[]>([]);
   const [copyStatus, setCopyStatus] = useState('');
   const [sendingRow, setSendingRow] = useState<any>(null);
+  const [bandUnit, setBandUnit] = useState(unitNumber || 0);
 
   const selectedRule = useMemo(
     () => (rules || []).find((r) => r.id === selectedRuleId) || null,
@@ -3921,7 +4056,9 @@ function LivePreview({
       return;
     }
     const hitCounts = emptyRuleHitCounts(rules);
-    const results = hexes.map((hex, rowIdx) => {
+    const results = [];
+    let pendingCustomGradient = null;
+    hexes.forEach((hex, rowIdx) => {
       const bytes = disneyPayload(hexToBytes(hex));
       for (const r of rules || []) {
         if (!r?.id) continue;
@@ -3944,10 +4081,12 @@ function LivePreview({
           previewPacketAgainstRules(bytes, [selectedRule]).matched;
         const reportedUnmatched = matched && !!selectedRule.reportAsUnmatched;
         const extracts = matched
-          ? previewExtracts(bytes, selectedRule.extract || [], colors, mapFor(selectedRule), {
+          ? applyBandPreview(bytes, previewExtracts(bytes, selectedRule.extract || [], colors, mapFor(selectedRule), {
               rule: selectedRule,
               timingModels,
-            })
+              gradients,
+              pendingCustomGradient,
+            }), bandUnit)
           : [];
         const colorSources = matched
           ? previewColorSourcesList(selectedRule.colorSources || [], bytes, colors)
@@ -3964,7 +4103,7 @@ function LivePreview({
             );
           }
         }
-        return {
+        results.push({
           rowIdx,
           hex: bytesToHex(bytes),
           matched,
@@ -3975,21 +4114,23 @@ function LivePreview({
           priority: matched ? selectedRule.priority : null,
           extracts,
           colorSources,
+          bandColors: matched ? bandColorsForPreview(bytes, selectedRule, bandUnit) : null,
           timing,
           debugLines,
-        };
-      }
-      if (matchMode === 'all') {
+        });
+      } else if (matchMode === 'all') {
         const prev = previewPacketAgainstRules(bytes, rules, {
           matchAllRules: true,
           colors,
+          gradients,
           extractFromRule: selectedRule,
           segmentMaps,
           timingModels,
+          pendingCustomGradient,
         });
         const extractRule = selectedRule || prev.matchedRule;
         const topRule = prev.matchingRules[0]?.rule;
-        return {
+        results.push({
           rowIdx,
           hex: prev.hex,
           matched: prev.matchingRules.length > 0,
@@ -4000,25 +4141,30 @@ function LivePreview({
           matchingRuleIds: prev.matchingRules.map((m) => m.rule.id).filter(Boolean),
           priority: topRule?.priority ?? null,
           extracts: extractRule
-            ? previewExtracts(bytes, extractRule.extract || [], colors, mapFor(extractRule), {
+            ? applyBandPreview(bytes, previewExtracts(bytes, extractRule.extract || [], colors, mapFor(extractRule), {
                 rule: extractRule,
                 timingModels,
-              })
+                gradients,
+                pendingCustomGradient,
+              }), bandUnit)
             : [],
           colorSources: extractRule
             ? previewColorSourcesList(extractRule.colorSources || [], bytes, colors)
             : [],
+          bandColors: topRule ? bandColorsForPreview(bytes, topRule, bandUnit) : null,
           timing: prev.timing,
           debugLines,
-        };
-      }
+        });
+      } else {
       const first = findMatchingRule(bytes, rules);
       const reportedUnmatched = !!first && !!first.reportAsUnmatched;
       const extracts = first
-        ? previewExtracts(bytes, first.extract || [], colors, mapFor(first), {
+        ? applyBandPreview(bytes, previewExtracts(bytes, first.extract || [], colors, mapFor(first), {
             rule: first,
             timingModels,
-          })
+            gradients,
+            pendingCustomGradient,
+          }), bandUnit)
         : [];
       const colorSources = first
         ? previewColorSourcesList(first.colorSources || [], bytes, colors)
@@ -4035,7 +4181,7 @@ function LivePreview({
           );
         }
       }
-      return {
+      results.push({
         rowIdx,
         hex: bytesToHex(bytes),
         matched: !!first,
@@ -4046,9 +4192,20 @@ function LivePreview({
         priority: first?.priority ?? null,
         extracts,
         colorSources,
+        bandColors: first ? bandColorsForPreview(bytes, first, bandUnit) : null,
         timing,
         debugLines,
-      };
+      });
+      }
+      const row = results[results.length - 1];
+      const usedCustomColors = (row?.extracts || []).some((ex) => (
+        ex?.gradientMap && isCustomGradientId(ex.raw) && ex.gradientColors?.length
+      ));
+      if (usedCustomColors) pendingCustomGradient = null;
+      else {
+        const setup = customGradientSetupFromPayload(bytes, colors);
+        if (setup) pendingCustomGradient = setup;
+      }
     });
     setPackets(results);
     setCopyStatus('');
@@ -4191,6 +4348,19 @@ function LivePreview({
       </Text>
 
       <Stack gap="xs">
+        <SearchableSelect
+          label="Band group"
+          size="xs"
+          value={bandUnit === (unitNumber || 0) ? 'configured' : String(bandUnit)}
+          allowEmpty={false}
+          onChange={(v) => setBandUnit(v === 'configured' ? (unitNumber || 0) : (Number(v) || 0))}
+          options={[
+            { value: '0', label: 'Unit 0–85 / group start', searchText: '0' },
+            { value: '86', label: 'Unit 86–161', searchText: '86' },
+            { value: '162', label: 'Unit 162–255', searchText: '162' },
+            { value: 'configured', label: `Configured unit ${unitNumber || 0}`, searchText: 'configured' },
+          ]}
+        />
         <Textarea
           minRows={4}
           value={paste}
@@ -4370,7 +4540,7 @@ function LivePreview({
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      <PreviewPacketExtracts colorSources={p.colorSources} extracts={p.extracts} />
+                      <PreviewPacketExtracts colorSources={p.colorSources} extracts={p.extracts} bandColors={p.bandColors} />
                     </Table.Td>
                     <Table.Td>
                       {p.timing ? (
@@ -4548,14 +4718,24 @@ export function RuleEditor({
   return (
     <RuleClipProvider>
       <Stack gap="md">
+        <NumberInput
+          label="Configured unit number"
+          description="Used when a rule chooses colour from the configured unit number (0–255)."
+          min={0}
+          max={255}
+          value={mapping.unitNumber ?? 0}
+          onChange={(v) => onChange({ ...mapping, unitNumber: Math.max(0, Math.min(255, Number(v) || 0)) })}
+        />
         <LivePreview
           rules={rules}
           colors={mapping.colors}
+          gradients={mapping.gradients}
           selectedRuleId={expandedId}
           segmentMaps={segmentMaps}
           timingModels={timingModels}
           simIp={simIp}
           onPreviewCounts={setPreviewCounts}
+          unitNumber={mapping.unitNumber ?? 0}
         />
 
         <Group justify="space-between">

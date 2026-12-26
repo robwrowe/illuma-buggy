@@ -27,6 +27,7 @@ import { SectionHead } from '../shared/SectionHead';
 import { AppButton, AppCard } from '../shared/styles';
 import { MB_COLOR_NAMES, MB_PAL_RANDOM, mbPaletteLabel } from '../../lib/ble/mbConstants';
 import { DEFAULT_MB_MAPPING, normalizeMbMapping } from '../../lib/ble/mbMapping';
+import { GRADIENT_PAL_COLORS_ONLY, GRADIENT_TABLES, gradientMapKey, gradientSwatchCss } from '../../lib/ble/mbGradients';
 import { DEFAULT_DATA, saveColorToLibrary, showModePresetOptions } from '../../lib/utils';
 import { fetchWledCatalog, loadCachedWledCatalog } from '../../lib/wled/catalog';
 import { currentBoard } from '../../lib/ble/boardTransport';
@@ -260,6 +261,91 @@ export function SettingsTab({ data, update, sheetsEndpoint = '', setSheetsEndpoi
                     )}
                   </Paper>
                 ))}
+              </SimpleGrid>
+            </>
+          )}
+
+          {bleTab === 'gradients' && (
+            <>
+              <Text size="xs" c="dimmed">
+                WLED palette and up to three colours for each MagicBand gradient id. A gradient extract writes these onto the strip. Custom ids stay blank until you set colours.
+              </Text>
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                {GRADIENT_TABLES.map((row) => {
+                  const key = gradientMapKey(row.id);
+                  const entry = mb.gradients?.[key] || { pal: -1, colors: [] };
+                  const colors = [0, 1, 2].map((i) => entry.colors?.[i] || '');
+                  const hasColors = colors.some(Boolean);
+                  const selectedPal = entry.pal >= 0 ? entry.pal : (hasColors ? GRADIENT_PAL_COLORS_ONLY : null);
+                  const setEntry = (patch) => {
+                    const next = {
+                      ...(mb.gradients || {}),
+                      [key]: {
+                        pal: patch.pal ?? selectedPal ?? -1,
+                        colors: (patch.colors || colors).filter((hex) => /^#[0-9a-fA-F]{6}$/.test(hex)).slice(0, 3),
+                      },
+                    };
+                    setMb({ gradients: next });
+                  };
+                  return (
+                    <Paper key={key} p="xs" bg="var(--surface2)" radius="md">
+                      <Group gap="xs" mb={6} wrap="nowrap">
+                        <Paper
+                          w={48}
+                          h={24}
+                          radius="sm"
+                          style={{
+                            background: gradientSwatchCss(row.id),
+                            border: '1px solid var(--border)',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <Text size="xs" fw={600}>
+                          {row.label}
+                        </Text>
+                      </Group>
+                      <SearchableSelect
+                        label="WLED palette"
+                        size="xs"
+                        value={selectedPal == null ? '' : String(selectedPal)}
+                        allowEmpty
+                        placeholder="Leave palette unchanged"
+                        onChange={(v) => setEntry({ pal: v === '' || v == null ? -1 : Number(v) })}
+                        options={((segPalOptions || []).length
+                          ? segPalOptions
+                          : Array.from({ length: 256 }, (_, idx) => ({
+                            id: idx,
+                            name: idx === GRADIENT_PAL_COLORS_ONLY ? '* Colors Only' : `Palette ${idx}`,
+                          }))
+                        ).map((item, idx) => {
+                          const id = item && typeof item === 'object' ? (item.id ?? idx) : idx;
+                          const name = item && typeof item === 'object' ? item.name : item;
+                          return {
+                            value: String(id),
+                            label: `${id} · ${name}`,
+                            searchText: `${id} ${name}`,
+                          };
+                        })}
+                      />
+                      <Stack gap={4} mt="xs">
+                        {colors.map((hex, idx) => (
+                          <ColorInput
+                            key={idx}
+                            value={hex || '#000000'}
+                            onChange={(v) => {
+                              const nextColors = [...colors];
+                              const norm = v.startsWith('#') ? v : `#${v}`;
+                              nextColors[idx] = /^#[0-9a-fA-F]{6}$/.test(norm) ? norm : '';
+                              setEntry({ colors: nextColors });
+                            }}
+                            savedColors={savedColors}
+                            onSaveColor={saveColor}
+                          />
+                        ))}
+                      </Stack>
+                    </Paper>
+                  );
+                })}
               </SimpleGrid>
             </>
           )}

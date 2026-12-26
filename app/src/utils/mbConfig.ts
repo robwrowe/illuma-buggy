@@ -69,6 +69,8 @@ export interface MbMappingConfig {
   colors: string[];
   /** When MB sends palette 31 (random), pick from this pool */
   randomPool: MbRandomPool;
+  /** Gradient id → WLED palette and 1–3 hex colours. Authored in the web tool. */
+  gradients?: Record<string, { pal: number; colors: string[] }>;
   segments: Record<MbSegmentId, WledSegRef[]>;
   /** Rule engine — opaque; authored in web tool, pushed via set_mb_rules */
   rules?: unknown[];
@@ -76,6 +78,8 @@ export interface MbMappingConfig {
   segmentMaps?: unknown[];
   /** Parade route beacon detection (firmware MbRuleEngine) */
   paradeDetection?: ParadeDetectionConfig;
+  /** Simulated MagicBand unit number for band-dependent colour rules. */
+  unitNumber?: number;
 }
 
 /** MB palette index 29 = off, 30 = unique, 31 = random (resolved at runtime) */
@@ -266,7 +270,11 @@ export function normalizeMbMapping(raw: Partial<MbMappingConfig> | undefined): M
     randomPool: normalizeRandomPool(raw.randomPool),
     segments,
     paradeDetection: normalizeParadeDetection(raw.paradeDetection),
+    unitNumber: Number.isFinite(Number(raw.unitNumber)) ? Math.max(0, Math.min(255, Math.round(Number(raw.unitNumber)))) : 0,
   };
+  if (raw.gradients && typeof raw.gradients === 'object' && !Array.isArray(raw.gradients)) {
+    base.gradients = raw.gradients;
+  }
   if (Array.isArray((raw as { rules?: unknown }).rules)) {
     base.rules = (raw as { rules: unknown[] }).rules;
   }
@@ -305,9 +313,11 @@ export function mbMappingToBlePayload(config: MbMappingConfig): object {
       })),
     },
     segments: synced.segments,
+    ...(synced.gradients ? { gradients: synced.gradients } : {}),
     ...(Array.isArray(synced.rules) ? { rules: synced.rules } : {}),
     ...(Array.isArray(synced.segmentMaps) ? { segmentMaps: synced.segmentMaps } : {}),
     paradeDetection: normalizeParadeDetection(synced.paradeDetection),
+    unitNumber: synced.unitNumber ?? 0,
   };
 }
 

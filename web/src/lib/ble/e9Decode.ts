@@ -6,6 +6,11 @@
 // @ts-nocheck
 import { decodeShowTiming, e9ProgramLabel, scale7To8 } from './mbTlv';
 import { splitShowInstructions } from './mbInstructions';
+import {
+  customGradientColorsFromProgram,
+  isCustomGradientId,
+  lookupGradientMap,
+} from './mbGradients';
 
 /** @param {string} hex */
 export function hexToBytes(hex) {
@@ -1214,7 +1219,31 @@ export function previewColorSourcesList(colorSources, payloadBytes, colors) {
  * @param {object|null} [segmentMap]
  * @param {{ rule?: object|null, timingModels?: object[] }} [opts]
  */
+function resolveGradientExtract(raw, payloadBytes, colors, gradients, pendingCustomGradient) {
+  const id = raw & 0xff;
+  if (isCustomGradientId(id)) {
+    const inline = customGradientColorsFromProgram(e9ShowProgram(payloadBytes), colors);
+    const extracted = inline || (Array.isArray(pendingCustomGradient) ? pendingCustomGradient : null);
+    if (extracted?.length) {
+      return {
+        pal: 5,
+        colors: extracted.slice(0, 3),
+        fromPacket: true,
+      };
+    }
+  }
+  const mappedGrad = lookupGradientMap(gradients, id);
+  if (!mappedGrad) return null;
+  return { pal: mappedGrad.pal, colors: mappedGrad.colors, fromPacket: false };
+}
+
+export function customGradientSetupFromPayload(payloadBytes, colors) {
+  return customGradientColorsFromProgram(e9ShowProgram(payloadBytes), colors);
+}
+
 export function previewExtracts(payloadBytes, extracts, colors, segmentMap = null, opts = {}) {
+  const gradients = opts.gradients || null;
+  const pendingCustomGradient = opts.pendingCustomGradient || null;
   if (!Array.isArray(extracts)) return [];
   const rule = opts.rule || null;
   const timingModels = Array.isArray(opts.timingModels) ? opts.timingModels : [];
@@ -1294,7 +1323,14 @@ export function previewExtracts(payloadBytes, extracts, colors, segmentMap = nul
         } else {
           raw = fallbackValueOrZero(ex);
           mapped = raw;
-          if (paletteMap) {
+          if (ex?.gradientMap) {
+            const mappedGrad = resolveGradientExtract(raw, payloadBytes, colors, gradients, pendingCustomGradient);
+            if (mappedGrad) {
+              paletteIndex = mappedGrad.pal >= 0 ? mappedGrad.pal : undefined;
+              rgb = hexToRgb(mappedGrad.colors[0] || null);
+              mapped = raw & 0xff;
+            }
+          } else if (paletteMap) {
             paletteIndex = raw & 0x1f;
             mapped = paletteIndex;
             rgb = hexToRgb(Array.isArray(colors) ? colors[paletteIndex] : null);
@@ -1305,7 +1341,14 @@ export function previewExtracts(payloadBytes, extracts, colors, segmentMap = nul
       } else {
         raw = extractBits(payloadBytes, offset, bitStart, bitCount);
         mapped = raw;
-        if (paletteMap) {
+        if (ex?.gradientMap) {
+          const mappedGrad = resolveGradientExtract(raw, payloadBytes, colors, gradients, pendingCustomGradient);
+          if (mappedGrad) {
+            paletteIndex = mappedGrad.pal >= 0 ? mappedGrad.pal : undefined;
+            rgb = hexToRgb(mappedGrad.colors[0] || null);
+            mapped = raw & 0xff;
+          }
+        } else if (paletteMap) {
           paletteIndex = raw & 0x1f;
           mapped = paletteIndex;
           rgb = hexToRgb(Array.isArray(colors) ? colors[paletteIndex] : null);
@@ -1326,6 +1369,10 @@ export function previewExtracts(payloadBytes, extracts, colors, segmentMap = nul
       rgb,
       targets,
       targetLabels,
+      ...(ex?.gradientMap ? {
+        gradientMap: true,
+        gradientColors: resolveGradientExtract(raw, payloadBytes, colors, gradients, pendingCustomGradient)?.colors || [],
+      } : {}),
     };
   });
 }
@@ -1360,6 +1407,8 @@ export function previewPacketAgainstRules(hexOrBytes, rules, opts = {}) {
     ? previewExtracts(bytes, extractRule.extract || [], opts.colors, segmentMap, {
       rule: extractRule,
       timingModels: opts.timingModels,
+      gradients: opts.gradients,
+      pendingCustomGradient: opts.pendingCustomGradient,
     })
     : [];
   const colorSources = extractRule

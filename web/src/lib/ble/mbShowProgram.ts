@@ -4,6 +4,7 @@
  */
 import { comparePaletteRainbow } from './mbConstants';
 import { waitBytesForMs } from './mbInstructions';
+import { GRADIENTS as GRADIENT_TABLES } from './mbGradients';
 
 export const MARKERS = [0xe0, 0xe1, 0xe2, 0xe3] as const;
 
@@ -40,6 +41,7 @@ export const SHOW_TYPES = [
   { id: 'rgb', label: 'Exact RGB (D2 55)' },
   { id: 'fiveRgb', label: 'Five RGB (77 DE 55)' },
   { id: 'builtin', label: 'Built-in (48)' },
+  { id: 'bandPulse', label: 'Band-position pulse' },
   { id: 'breathe', label: 'Breathe' },
   { id: 'crossfade', label: 'Cross-fade' },
   { id: 'spin', label: 'Gradient spin' },
@@ -139,22 +141,7 @@ export const BUILTIN_EFFECTS = [
   { id: 0xab, label: 'AB — ring shimmer' },
 ] as const;
 
-export const GRADIENTS = [
-  { id: 0x80, label: '80 — rainbow' },
-  { id: 0x81, label: '81 — orchid / lavender / crimson' },
-  { id: 0x82, label: '82 — blue / royal / orange' },
-  { id: 0x83, label: '83 — red / blue / green / orange' },
-  { id: 0x84, label: '84 — amber mix' },
-  { id: 0x85, label: '85 — red through pink' },
-  { id: 0x86, label: '86 — red / white / blue' },
-  { id: 0x87, label: '87 — green / white / red' },
-  { id: 0x88, label: '88 — hot pink / mint' },
-  { id: 0x89, label: '89 — purple mix' },
-  { id: 0x9f, label: '9F — red / pink' },
-  { id: 0xa0, label: 'A0 — blue / cyan' },
-  { id: 0xa1, label: 'A1 — purple / red' },
-  { id: 0x7f, label: '7F — custom gradient' },
-] as const;
+export const GRADIENTS = GRADIENT_TABLES;
 
 export const VIBRATION_PATTERNS = [
   { id: 0, label: 'B0 — stop' },
@@ -564,6 +551,18 @@ export interface ShowBuildInput {
   builtinColorA: number;
   builtinColorB: number;
   builtinGradient: number;
+  builtinSpread: number;
+  builtinPeriod: number;
+  builtinOscMode: number;
+  builtinOscPeriod: number;
+  builtinHasOsc: boolean;
+  builtinRotate: boolean;
+  builtinStep: number | null;
+  builtinTailExplicit: boolean;
+  builtinColorRaw: number[];
+  inlineGradientSetup: number[];
+  bandPulseOscMode: number;
+  bandPulseOscPeriod: number;
   periodSteps: number;
   fadeA: Rgb7;
   fadeB: Rgb7;
@@ -624,6 +623,18 @@ export const DEFAULT_SHOW_INPUT: ShowBuildInput = {
   builtinColorA: 0x15,
   builtinColorB: 0x04,
   builtinGradient: 0x80,
+  builtinSpread: 0x40,
+  builtinPeriod: 0x03,
+  builtinOscMode: 0x06,
+  builtinOscPeriod: 0x37,
+  builtinHasOsc: true,
+  builtinRotate: true,
+  builtinStep: 0x25,
+  builtinTailExplicit: false,
+  builtinColorRaw: [],
+  inlineGradientSetup: [],
+  bandPulseOscMode: 0x05,
+  bandPulseOscPeriod: 0x04,
   periodSteps: 0x0f,
   fadeA: { r: 0x00, g: 0x6f, b: 0x66 },
   fadeB: { r: 0x7f, g: 0x00, b: 0x40 },
@@ -693,11 +704,17 @@ function customGradientBytes(input: ShowBuildInput) {
   return [0x28, 0x06, ...rgb8(input.spinColorA), ...rgb8(input.spinColorB)];
 }
 
+export function isCustomGradientId(id: number) {
+  const g = id & 0xff;
+  return g === 0x7f || g === 0xfe || g === 0xff;
+}
+
 export function usesCustomGradient(input: ShowBuildInput) {
-  if (input.showType === 'spin') return (input.gradientId & 0xff) === 0x7f;
+  if (input.showType === 'spin') return isCustomGradientId(input.gradientId);
+  if (input.inlineGradientSetup?.length) return false;
   return input.showType === 'builtin'
     && builtinNeedsGradient(input.builtinId)
-    && (input.builtinGradient & 0xff) === 0x7f;
+    && isCustomGradientId(input.builtinGradient);
 }
 
 export function resolveColorMode(input: ShowBuildInput): ColorMode {
@@ -756,7 +773,22 @@ function builtinColorSetup(input: ShowBuildInput) {
     return paletteSlots(input.builtinColorA, [input.builtinColorA]);
   }
   if (rgb) return [0xd5, 0x55, ...rgbBytes(input.builtinRgbA), ...rgbBytes(input.builtinRgbB), 0x78];
+  if (input.builtinColorRaw?.length >= 2) return [0x0f, ...input.builtinColorRaw.map((b) => b & 0xff)];
   return paletteSlots(input.builtinColorA, [input.builtinColorB]);
+}
+
+function builtinGradientTail(input: ShowBuildInput, id: number) {
+  const explicit = !!input.builtinTailExplicit;
+  const mode = explicit ? input.builtinOscMode : (id === 0x97 ? 0x05 : 0x06);
+  const period = explicit ? input.builtinOscPeriod : (id === 0x97 ? 0x20 : 0x37);
+  const step = explicit ? input.builtinStep : (id === 0x97 ? 0x00 : 0x25);
+  const hasOsc = explicit ? input.builtinHasOsc !== false : true;
+  const rotate = explicit ? input.builtinRotate !== false : true;
+  const bytes: number[] = [];
+  if (hasOsc) bytes.push(0xd1, 0x46, mode & 0xff, period & 0xff);
+  if (rotate) bytes.push(0x30);
+  if (step != null) bytes.push(0xd0, 0x4e, step & 0xff);
+  return bytes;
 }
 
 function buildBuiltinProgram(input: ShowBuildInput, vib: number[]) {
@@ -768,7 +800,7 @@ function buildBuiltinProgram(input: ShowBuildInput, vib: number[]) {
   if (id === 0x8f) return [...setup, 0x48, 0x8f, 0xd1, 0x41, 0x2a, 0xc8, 0xd1, 0x46, 0x07, 0x01];
   if (id === 0x94) return [...setup, 0x5b, 0xf0, 0x31, 0x34, 0x37, 0x48, 0x94, 0xd1, 0x3d, 0x05, 0x07, ...vib];
   if (id === 0x95) return [...setup, 0x5b, 0xf0, 0x00, 0xfc, 0x37, 0x48, 0x95];
-  if (id === 0xa5) return [...setup, 0x48, 0xa5, 0xd1, 0x65, 0x40, 0x03, ...vib];
+  if (id === 0xa5) return [...setup, 0x48, 0xa5, 0xd1, 0x65, input.builtinSpread & 0xff, input.builtinPeriod & 0xff, ...vib];
   if (id === 0xab) return [...setup, 0x7a, 0xec, 0x5c, 0x02, 0x28, 0x14, 0x28, 0x14, 0x48, 0xab, ...vib];
   if (id === 0xae) {
     return [
@@ -783,8 +815,10 @@ function buildBuiltinProgram(input: ShowBuildInput, vib: number[]) {
   }
   const gradient = input.builtinGradient & 0xff;
   if (id === 0x88) return [0xd0, 0x0e, gradient, 0xd0, 0x4e, 0x1a, 0x48, 0x88, ...vib];
-  if (id === 0x96) return [0x48, 0x96, 0xd0, 0x0e, gradient, 0xd1, 0x46, 0x06, 0x37, 0x30, 0xd0, 0x4e, 0x25, ...vib];
-  if (id === 0x97) return [0x48, 0x97, 0xd0, 0x0e, gradient, 0xd1, 0x46, 0x05, 0x20, 0x30, 0xd0, 0x4e, 0x00, ...vib];
+  if (id === 0x96 || id === 0x97) {
+    const body = [0x48, id, 0xd0, 0x0e, gradient, ...builtinGradientTail(input, id), ...vib];
+    return input.inlineGradientSetup?.length ? [...input.inlineGradientSetup.map((b) => b & 0xff), ...body] : body;
+  }
   return [0x48, id, ...vib];
 }
 
@@ -848,6 +882,15 @@ export function buildShowProgram(input: ShowBuildInput): number[] {
     }
     case 'builtin':
       program = buildBuiltinProgram(input, vib);
+      break;
+    case 'bandPulse':
+      program = [
+        0x48, 0x96, 0xd0, 0x0e, input.builtinGradient & 0xff,
+        0xd0, 0x4d, 0x83,
+        0xd0, 0x37, 0xf0,
+        0xd1, 0x3d, input.bandPulseOscMode & 0xff, input.bandPulseOscPeriod & 0xff,
+        ...vib,
+      ];
       break;
     case 'breathe':
       program = [
@@ -1105,6 +1148,7 @@ export function closeEnoughWled(showType: ShowTypeId, program: number[]) {
     case 'builtin': {
       const at = program.indexOf(0x48);
       const id = at >= 0 ? program[at + 1] : program[1];
+      if (program.some((b, i) => b === 0xd0 && program[i + 1] === 0x4d && program[i + 2] === 0x83)) return 'Pulse';
       if (id === 0x90 || id === 0x96) return 'Chase';
       if (id === 0xae || id === 0x8f || id === 0xab) return 'Twinkle';
       if (id === 0x88 || id === 0x97) return 'Colorloop';
@@ -1113,6 +1157,8 @@ export function closeEnoughWled(showType: ShowTypeId, program: number[]) {
       if (id === 0x8d) return 'Fade';
       return 'Solid';
     }
+    case 'bandPulse':
+      return 'Pulse';
     case 'breathe':
       return 'Breathe';
     case 'crossfade':

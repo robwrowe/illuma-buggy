@@ -16,6 +16,7 @@
 #include "SdRuleLogger.h"
 #include "StatusDisplay.h"
 #include "MbEffects.h"
+#include "MbBandGroups.h"
 #include "PayloadTransport.h"
 #include "WledSendQueue.h"
 #include <math.h>
@@ -468,6 +469,61 @@ static bool findShowInstruction(const uint8_t* prog, size_t progLen, const char*
     i += (size_t)n;
   }
   return false;
+}
+
+static bool mbPendingCustomGradient = false;
+static uint8_t mbPendingCustomCount = 0;
+static uint8_t mbPendingCustomRgb[3][3] = {};
+
+static bool isCustomGradientId(uint8_t id) {
+  return id == 0x7F || id == 0xFE || id == 0xFF;
+}
+
+static uint8_t readCustomGradientColors(const uint8_t* payload, size_t plen,
+                                        uint8_t out[3][3]) {
+  const uint8_t* prog = nullptr;
+  size_t progLen = 0;
+  if (!e9ShowProgram(payload, plen, prog, progLen) || !prog) return 0;
+  size_t i = 0;
+  while (i < progLen) {
+    const int n = showInstructionLength(prog, progLen, i);
+    const size_t take = (n <= 0 || i + (size_t)n > progLen) ? (progLen - i) : (size_t)n;
+    const uint8_t op = prog[i];
+    if (op == 0x29 || op == 0x28) {
+      uint8_t count = 0;
+      if (op == 0x29) {
+        for (size_t at = 2; at + 1 < take && count < 3; at++) {
+          if (prog[i + at] != 0x0E && prog[i + at] != 0x0F) continue;
+          paletteToRGB((uint8_t)(prog[i + at + 1] & 0x1F), out[count][0], out[count][1], out[count][2]);
+          count++;
+          at++;
+        }
+      } else {
+        const uint8_t bytes = prog[i + 1];
+        for (uint8_t c = 0; c < 3 && (uint8_t)((c + 1) * 3) <= bytes && (size_t)(2 + c * 3 + 2) < take; c++) {
+          const size_t at = i + 2 + (size_t)c * 3;
+          out[count][0] = prog[at];
+          out[count][1] = prog[at + 1];
+          out[count][2] = prog[at + 2];
+          applyMbRgbCalibration(out[count][0], out[count][1], out[count][2]);
+          count++;
+        }
+      }
+      return count;
+    }
+    if (n <= 0 || i + (size_t)n > progLen) break;
+    i += (size_t)n;
+  }
+  return 0;
+}
+
+void noteMbCustomGradientSetup(const uint8_t* payload, size_t plen) {
+  uint8_t colors[3][3] = {};
+  const uint8_t count = readCustomGradientColors(payload, plen, colors);
+  if (!count) return;
+  memcpy(mbPendingCustomRgb, colors, sizeof(mbPendingCustomRgb));
+  mbPendingCustomCount = count;
+  mbPendingCustomGradient = true;
 }
 
 static int resolveInstructionOffset(const uint8_t* payload, size_t plen, const char* prefix, int byteIndex) {
@@ -1782,6 +1838,12 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
       bool hasColorSourceBlend = (strcmp(source, "colorSourceBlend") == 0);
       bool usedColorFallback = false;
       uint8_t r = 0, g = 0, b = 0;
+      const bool gradientMap = (ex["gradientMap"] | false) && !hasFixedColor && !hasChannelGroup
+        && !hasColorBlend && !hasColorSourceBlend;
+      int16_t gradientPal = -1;
+      uint8_t gradientColors[3][3] = {};
+      uint8_t gradientCount = 0;
+      bool gradientMapped = false;
 
       if (isTimingDerivedSource(source)) {
         derivedValue = resolveTimingDerivedValue(rule, payload, plen, source);
@@ -1910,6 +1972,36 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         mapped = 0.0f;
         Serial.printf("[Rule] colorSourceBlend rgb=%u,%u,%u (%d/%d entries)\n",
                       r, g, b, used, blend.isNull() ? 0 : (int)blend.size());
+      } else if (gradientMap) {
+        const uint8_t gradientId = (uint8_t)(raw & 0xFF);
+        gradientMapped = lookupMbGradient(gradientId, gradientPal, gradientColors, gradientCount);
+        if (isCustomGradientId(gradientId)) {
+          uint8_t extracted[3][3] = {};
+          uint8_t extractedCount = readCustomGradientColors(payload, plen, extracted);
+          if (!extractedCount && mbPendingCustomGradient) {
+            memcpy(extracted, mbPendingCustomRgb, sizeof(extracted));
+            extractedCount = mbPendingCustomCount;
+            mbPendingCustomGradient = false;
+            mbPendingCustomCount = 0;
+          }
+          if (extractedCount) {
+            memcpy(gradientColors, extracted, sizeof(gradientColors));
+            gradientCount = extractedCount;
+            gradientPal = WLED_PAL_COLORS_ONLY;
+            gradientMapped = true;
+            mbPendingCustomGradient = false;
+            mbPendingCustomCount = 0;
+          }
+        }
+        if (gradientMapped && gradientCount > 0) {
+          r = gradientColors[0][0];
+          g = gradientColors[0][1];
+          b = gradientColors[0][2];
+        }
+        mapped = (float)gradientId;
+        paletteMap = false;
+        Serial.printf("[Rule] gradientMap id=%u mapped=%d pal=%d colors=%u\n",
+                      (unsigned)gradientId, gradientMapped ? 1 : 0, (int)gradientPal, gradientCount);
       } else if (paletteMap) {
         uint8_t pal = (uint8_t)(raw & 0x1F);
         paletteToRGB(pal, r, g, b);
@@ -1936,7 +2028,34 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         paletteToRGB(pal, r, g, b);
       }
 
+      if (!gradientMap) {
+        uint8_t br = 0, bg = 0, bb = 0;
+        const uint8_t unitNumber = (uint8_t)(gRulesDoc["unitNumber"] | 0);
+        if (resolveBandGroupRgb(rule, payload, plen, unitNumber, br, bg, bb)) {
+          r = br;
+          g = bg;
+          b = bb;
+        }
+      }
+
       JsonArray targets = ex["targets"].as<JsonArray>();
+
+      auto paintExtractColor = [&](JsonObject segObj, int slot) {
+        if (gradientMap && gradientMapped) {
+          if (gradientPal >= 0) segObj["pal"] = gradientPal;
+          else if (gradientCount > 0) segObj["pal"] = WLED_PAL_COLORS_ONLY;
+          if (gradientCount == 0) {
+            setSegColorSlot(segObj, slot, r, g, b);
+            return;
+          }
+          for (uint8_t i = 0; i < gradientCount && i < 3; i++) {
+            setSegColorSlot(segObj, i, gradientColors[i][0], gradientColors[i][1], gradientColors[i][2]);
+          }
+          return;
+        }
+        setSegColorSlot(segObj, slot, r, g, b);
+        if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
+      };
 
       auto applyMaskColor = [&](const char* mask) {
         if (!mask || !mask[0]) mask = "all";
@@ -1950,8 +2069,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
               if (strcmp(assign, "ignore") == 0) continue;
               if (strcmp(assign, mask) != 0) continue;
               JsonObject segObj = ensureWledSegByLocalId(wled.as<JsonObject>(), def);
-              setSegColorSlot(segObj, 0, r, g, b);
-              if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
+              paintExtractColor(segObj, 0);
             }
           }
           return;
@@ -1975,8 +2093,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
             segObj["fx"] = 0;
             segObj["on"] = true;
           }
-          setSegColorSlot(segObj, 0, r, g, b);
-          if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
+          paintExtractColor(segObj, 0);
         }
       };
 
@@ -2004,8 +2121,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
               JsonObject def = findSegmentInMap(segMap, segId);
               if (def.isNull()) continue;
               JsonObject segObj = ensureWledSegByLocalId(wled.as<JsonObject>(), def);
-              setSegColorSlot(segObj, slot, r, g, b);
-              if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
+              paintExtractColor(segObj, slot);
             }
             return;
           }
@@ -2013,8 +2129,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
           JsonObject def = findSegmentInMap(segMap, segId);
           if (def.isNull()) return;
           JsonObject segObj = ensureWledSegByLocalId(wled.as<JsonObject>(), def);
-          setSegColorSlot(segObj, slot, r, g, b);
-          if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
+          paintExtractColor(segObj, slot);
           return;
         }
         if (strcmp(kind, "maskColor") == 0) {
@@ -2045,7 +2160,10 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         }
       };
 
-      if (!targets.isNull() && targets.size() > 0) {
+      if (gradientMap && !gradientMapped) {
+        Serial.printf("[Rule] gradientMap id=%u unmapped; leaving segment look unchanged\n",
+                      (unsigned)(raw & 0xFF));
+      } else if (!targets.isNull() && targets.size() > 0) {
         for (JsonVariant tv : targets) {
           if (tv.is<JsonObject>()) dispatchTarget(tv.as<JsonObject>());
         }
@@ -2166,6 +2284,9 @@ bool applyMbRulesJson(JsonObject doc) {
       if (doc.containsKey("defaultPresetId")) {
         gRulesDoc["defaultPresetId"] = doc["defaultPresetId"];
       }
+      if (doc.containsKey("unitNumber")) {
+        gRulesDoc["unitNumber"] = doc["unitNumber"];
+      }
       logRulesHeap("after in-place merge");
     } else {
       // Full replace — parse into a scratch doc first so a failed reparse
@@ -2212,7 +2333,8 @@ bool applyMbRulesJson(JsonObject doc) {
       }
     }
   } else if (doc.containsKey("paradeDetection") || doc.containsKey("defaultPresetId") ||
-             doc.containsKey("colors") || doc.containsKey("segments") || doc.containsKey("randomPool")) {
+             doc.containsKey("colors") || doc.containsKey("segments") || doc.containsKey("randomPool") ||
+             doc.containsKey("gradients")) {
     if (doc.containsKey("paradeDetection")) {
       gRulesDoc["paradeDetection"] = doc["paradeDetection"];
     }
