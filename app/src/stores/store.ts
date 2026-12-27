@@ -724,8 +724,8 @@ export function normalizePaletteSet(s: PaletteSet): PaletteSet {
 // Store
 // ─────────────────────────────────────────────
 
-/** Extract a JSON string array from chunked BLE catalog payloads (may include noise). */
-function parseWledJsonArray(raw: string | undefined): string[] | null {
+/** Extract a JSON array from chunked BLE catalog payloads (may include noise). */
+function parseWledJsonArrayValue(raw: string | undefined): unknown[] | null {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) return null;
   const start = trimmed.indexOf('[');
@@ -733,10 +733,37 @@ function parseWledJsonArray(raw: string | undefined): string[] | null {
   if (start === -1 || end <= start) return null;
   try {
     const parsed = JSON.parse(trimmed.slice(start, end + 1));
-    return Array.isArray(parsed) ? parsed as string[] : null;
+    return Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+/** Extract a JSON string array from chunked BLE catalog payloads (may include noise). */
+function parseWledJsonArray(raw: string | undefined): string[] | null {
+  const parsed = parseWledJsonArrayValue(raw);
+  if (!parsed) return null;
+  return parsed as string[];
+}
+
+/** Accept the legacy /json/pal name array or the S3 [{id,name}, ...] catalog. */
+function parseWledPaletteCatalog(raw: string | undefined): WledPalette[] | null {
+  const parsed = parseWledJsonArrayValue(raw);
+  if (!parsed) return null;
+  if (parsed.length === 0) return [];
+  if (typeof parsed[0] === 'string') {
+    return parsed.map((name, id) => ({ id, name: String(name ?? '') }));
+  }
+  const palettes: WledPalette[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as { id?: unknown; name?: unknown };
+    const id = Number(rec.id);
+    const name = String(rec.name ?? '');
+    if (!Number.isFinite(id) || id < 0 || !name) continue;
+    palettes.push({ id: Math.round(id), name });
+  }
+  return palettes;
 }
 
 const failedLoadKeys = new Set<string>();
@@ -1480,12 +1507,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   ingestWledPalettesRaw: (raw) => {
     try {
-      const arr = parseWledJsonArray(raw);
-      if (!arr) {
+      const palettes = parseWledPaletteCatalog(raw);
+      if (!palettes) {
         console.warn('[Store] Palettes ingest skipped — invalid JSON', (raw ?? '').slice(0, 80));
         return;
       }
-      set({ wledPalettes: arr.map((name, id) => ({ id, name })) });
+      set({ wledPalettes: palettes });
       get().saveToStorage();
     } catch (e) { console.error('[Store] Palettes ingest error:', e); }
   },

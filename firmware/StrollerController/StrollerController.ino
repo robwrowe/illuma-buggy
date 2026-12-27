@@ -234,7 +234,7 @@ void processPendingCommands() {
       else bleNotify("{\"type\":\"error\",\"msg\":\"Failed to fetch effects\"}");
     }
     else if (strcmp(cmd.type, "wled_get_palettes") == 0) {
-      String body = getFromWLED("/json/pal");
+      String body = fetchWledPaletteCatalog();
       if (body.length() > 0) bleNotifyChunked("wled_palettes", body);
       else bleNotify("{\"type\":\"error\",\"msg\":\"Failed to fetch palettes\"}");
     }

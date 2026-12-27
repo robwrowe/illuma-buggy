@@ -1,6 +1,8 @@
 #include "WledClient.h"
 #include "Globals.h"
+#include "JsonPsram.h"
 #include "StatusDisplay.h"
+#include <ArduinoJson.h>
 
 static SemaphoreHandle_t wledHttpMux = nullptr;
 static String lastOffSubnetWarnKey;
@@ -135,6 +137,64 @@ String getFromWLED(const String& path, int timeoutMs) {
   }
   http.end();
   wledHttpUnlock();
+  return body;
+}
+
+String fetchWledPaletteCatalog() {
+  String palBody = getFromWLED("/json/pal");
+  if (palBody.length() == 0) return "";
+
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument palDoc;
+  JsonDocument infoDoc;
+  JsonDocument outDoc;
+#else
+  DynamicJsonDocument palDoc(8192);
+  DynamicJsonDocument infoDoc(12288);
+  DynamicJsonDocument outDoc(8192);
+#endif
+  if (deserializeJson(palDoc, palBody) || !palDoc.is<JsonArray>()) return "";
+
+  JsonArray out = outDoc.to<JsonArray>();
+  JsonArray pals = palDoc.as<JsonArray>();
+  for (size_t i = 0; i < pals.size(); i++) {
+    JsonObject row = out.createNestedObject();
+    if (row.isNull()) return "";
+    row["id"] = (int)i;
+    row["name"] = pals[i] | "";
+  }
+
+  String infoBody = getFromWLED("/json/info", 800);
+  int mbPal = -1;
+  if (infoBody.length() > 0 && !deserializeJson(infoDoc, infoBody)) {
+    JsonObject mb = infoDoc["magicband"].as<JsonObject>();
+    if (!mb.isNull()) mbPal = mb["pal"] | -1;
+    JsonArray um = infoDoc["umpalnames"].as<JsonArray>();
+    if (!um.isNull()) {
+      for (size_t i = 0; i < um.size(); i++) {
+        const int id = 255 - (int)i;
+        const char* rawName = um[i] | "";
+        const char* label = (mbPal >= 0 && id == mbPal) ? "magicband" : rawName;
+        bool replaced = false;
+        for (JsonObject row : out) {
+          if ((int)(row["id"] | -1) == id) {
+            row["name"] = label;
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) {
+          JsonObject row = out.createNestedObject();
+          if (row.isNull()) break;
+          row["id"] = id;
+          row["name"] = label;
+        }
+      }
+    }
+  }
+
+  String body;
+  serializeJson(outDoc, body);
   return body;
 }
 
