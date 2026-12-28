@@ -100,6 +100,7 @@ import { rgbToHex } from '../../lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { ColorSwatch } from '../shared/ColorSwatch';
 import { DirectWledFirePanel } from './DirectWledFirePanel';
+import { WandLabDualSendControls } from './WandLabDualSendControls';
 import { RulePriorityDrawer } from './RulePriorityDrawer';
 
 const CMP_OP_OPTS = [
@@ -4363,6 +4364,8 @@ function LivePreview({
         column to selected rule(s).
         {!simIp?.trim() && <> Simulator IP is empty — set it on the Wand Lab tab to enable Send.</>}
       </Text>
+
+      <WandLabDualSendControls />
 
       <Stack gap="xs">
         <SearchableSelect

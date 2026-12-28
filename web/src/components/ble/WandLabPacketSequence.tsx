@@ -5,6 +5,7 @@ import {
   Checkbox,
   Group,
   NumberInput,
+  SegmentedControl,
   Stack,
   Table,
   Text,
@@ -28,6 +29,10 @@ import { useRegisterSweepQueueAdder, useSweepQueue } from '../../lib/ble/sweepQu
 import { observe, wandsimUrlFromIp, DEFAULT_OBSERVE_HOLD_MS } from '../../lib/ble/waveClassifierClient';
 import { useWaveClassifierBackend } from '../../lib/ble/useWaveClassifierBackend';
 import { WaveClassifierObserveResults } from './WaveClassifierObserveResults';
+import { PacketColorPreview } from './PacketColorPreview';
+import { previewShowCommand } from '../../lib/ble/mbFiveLeds';
+import { readDualSendMode, writeDualSendMode } from '../../lib/ble/wandLabDualSend';
+import type { ShowWledFireMode } from '../../lib/ble/showWledFire';
 
 function emptyPacket() {
   return { id: generateId(), bytes: [], waitMs: 1000, label: '' };
@@ -37,6 +42,7 @@ export function WandLabPacketSequence({
   simIp,
   packets,
   setPackets,
+  mapping = null,
   onStatus,
   onLoadToEditor,
   onSequenceComplete,
@@ -58,6 +64,8 @@ export function WandLabPacketSequence({
   const [observeReportMd, setObserveReportMd] = useState('');
   const [observeReportJson, setObserveReportJson] = useState('');
   const [observeWhileSending, setObserveWhileSending] = useState(false);
+  const [previewMode, setPreviewMode] = useState<ShowWledFireMode>(() => readDualSendMode());
+  const bandUnit = Number(mapping?.unitNumber) || 0;
 
   const validPackets = useMemo(
     () => packets.filter((p) => p.bytes?.length),
@@ -336,10 +344,27 @@ export function WandLabPacketSequence({
         <Button size="xs" variant="default" onClick={() => setPackets((prev) => [...prev, emptyPacket()])}>
           Add row
         </Button>
+        <SegmentedControl
+          size="xs"
+          value={previewMode}
+          onChange={(value) => {
+            const next = value === 'direct' ? 'direct' : 'rules';
+            writeDualSendMode(next);
+            setPreviewMode(next);
+          }}
+          data={[
+            { value: 'direct', label: 'Test MB' },
+            { value: 'rules', label: 'Rules mapping' },
+          ]}
+        />
       </Group>
+      <Text size="xs" c="dimmed">
+        Each packet shows the five MagicBand LEDs.
+        Test MB uses the built-in palette. Rules mapping uses the palette currently loaded in this browser.
+      </Text>
 
       {packets.length > 0 && (
-        <Table.ScrollContainer minWidth={560}>
+        <Table.ScrollContainer minWidth={860}>
           <Table striped highlightOnHover withTableBorder withColumnBorders>
             <Table.Thead>
               <Table.Tr>
@@ -347,6 +372,7 @@ export function WandLabPacketSequence({
                 <Table.Th w={88}>Status</Table.Th>
                 <Table.Th>Hex (payload)</Table.Th>
                 <Table.Th w={56}>Len</Table.Th>
+                <Table.Th w={110}>MagicBand LEDs</Table.Th>
                 <Table.Th w={130}>Wait before next (ms)</Table.Th>
                 <Table.Th w={160} />
               </Table.Tr>
@@ -393,6 +419,13 @@ export function WandLabPacketSequence({
                     </Table.Td>
                     <Table.Td>
                       <Text size="xs" ff="monospace">{p.bytes.length}</Text>
+                    </Table.Td>
+                    <Table.Td>
+                      {p.bytes?.length ? (
+                        <PacketColorPreview preview={previewShowCommand(p.bytes, previewMode, mapping, bandUnit)} />
+                      ) : (
+                        <Text size="xs" c="dimmed">—</Text>
+                      )}
                     </Table.Td>
                     <Table.Td>
                       <NumberInput

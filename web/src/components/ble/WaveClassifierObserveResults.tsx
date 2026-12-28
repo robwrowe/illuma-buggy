@@ -4,7 +4,7 @@ import { fetchReport } from '../../lib/ble/waveClassifierClient';
 
 /**
  * Inline Observe results — waveform class / confidence keyed by the tail that
- * produced them. Same table in Tail Builder, Packet Sequence, Analyzer sweep,
+ * produced them. Same table in Packet Sequence, Analyzer sweep,
  * and Sweep Queue.
  */
 export function WaveClassifierObserveResults({

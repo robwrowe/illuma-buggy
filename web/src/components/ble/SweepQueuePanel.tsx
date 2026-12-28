@@ -58,7 +58,7 @@ export function SweepQueuePanel({
       onStatus?.(`Added ${n} packet${n === 1 ? '' : 's'} to sweep queue`);
       setError('');
     } else {
-      setError('Nothing to add from this tab — paste hex below or use Add to sweep queue on Tail Builder, Packet Sequence, or Bit Grid.');
+      setError('Nothing to add from this tab — paste hex below or use Add to sweep queue on Packet Sequence or Bit Grid.');
     }
   }, [labTab, onStatus]);
 

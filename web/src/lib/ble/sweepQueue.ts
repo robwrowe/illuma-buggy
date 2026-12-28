@@ -15,7 +15,7 @@ import { generateId } from '../utils';
  * }} SweepQueueItem
  */
 
-/** Shared across Tail Builder / Sequence / BitGrid / panel (one localStorage slice). */
+/** Shared across Sequence / BitGrid / panel (one localStorage slice). */
 let itemsState = null;
 const listeners = new Set<() => void>();
 
