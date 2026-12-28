@@ -279,6 +279,7 @@ export function normalizeMbMapping(raw: Partial<MbMappingConfig> | undefined): M
     base.rules = (raw as { rules: unknown[] }).rules;
   }
   if (Array.isArray((raw as { segmentMaps?: unknown }).segmentMaps)) {
+    // Keep each segment's mbRole. The board reads it when a MagicBand look is applied.
     base.segmentMaps = (raw as { segmentMaps: unknown[] }).segmentMaps;
   }
   return base;

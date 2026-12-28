@@ -6,6 +6,7 @@ import { finalizeWledSegmentPayload } from './chunking';
 import { blendModeIdToBm, STRIP_LED_COUNT } from './mbConstants';
 import {
   normalizeSegmentOverrides,
+  attachMbRoles,
   presetWledForBoard,
 } from './mbMapping';
 
@@ -667,6 +668,8 @@ export function buildDirectRuleWledPayload({ rule, segmentMaps = [], presets = [
   (wled.seg || []).forEach((seg) => {
     if (seg && typeof seg === 'object') delete seg.mb;
   });
+
+  if (Number(effect.mbFxOffset) >= 0 || effect.mbPalette) attachMbRoles(wled, ruleMap);
 
   const out = finalizeWledSegmentPayload(wled);
   out.transition = 0;

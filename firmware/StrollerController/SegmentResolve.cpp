@@ -196,6 +196,29 @@ static void copyGlobalColOntoSeg(JsonObject seg, JsonObject globalLook) {
   }
 }
 
+void attachMbRoles(JsonObject wled, JsonObject segMap) {
+  if (wled.isNull() || segMap.isNull()) return;
+  JsonArray defs = segMap["segments"].as<JsonArray>();
+  if (defs.isNull()) return;
+  JsonArray roles;
+  bool any = false;
+  for (JsonVariant v : defs) {
+    if (!v.is<JsonObject>()) continue;
+    JsonObject def = v.as<JsonObject>();
+    const char* role = def["mbRole"] | "";
+    if (!role[0] || strcmp(role, "all") == 0) continue;
+    if (!any) {
+      JsonObject mb = wled["magicband"].as<JsonObject>();
+      if (mb.isNull()) mb = wled.createNestedObject("magicband");
+      roles = mb.createNestedArray("roles");
+      any = true;
+    }
+    JsonObject item = roles.createNestedObject();
+    item["id"] = def["wledSegId"] | 0;
+    item["role"] = role;
+  }
+}
+
 void seedWledFromSegmentMap(JsonObject wled, JsonObject segMap,
                             JsonObject globalLook, bool hasGlobalLook,
                             bool sourceIsGlobal) {
@@ -591,6 +614,7 @@ bool buildWledFromPresetDoc(JsonDocument& presetDoc, JsonDocument& outWledDoc) {
     wled["ledmap"] = presetLedmap.is<int>()
       ? presetLedmap.as<int>()
       : (int)(segMap["ledmap"] | 0);
+    attachMbRoles(wled, segMap);
     return true;
   }
 

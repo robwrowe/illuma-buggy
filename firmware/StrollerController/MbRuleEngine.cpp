@@ -2240,6 +2240,10 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
   // Device-global remap — always explicit. Omission left WLED on whatever
   // ledmap was previously active (partial update), not the default.
   wled["ledmap"] = (ledmapId > 0) ? ledmapId : 0;
+  // A MagicBand look carries the map roles. A later look with segments and no roles clears them.
+  if ((resolvedFx >= 0 || resolvedPal >= 0) && !segMap.isNull()) {
+    attachMbRoles(wled.as<JsonObject>(), segMap);
+  }
 
   String wledJson;
   serializeJson(wled, wledJson);

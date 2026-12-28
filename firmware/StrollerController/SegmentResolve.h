@@ -27,6 +27,9 @@ void applyPresetVariables(JsonObject segObj, JsonObject presetVariables);
  *  segmentSourceMode:"global", which replicates {"mode":"default"} onto every
  *  segment — see app/src/utils/segmentLayouts.ts buildRecalledSegment's
  *  sourceIsGlobal parameter). */
+/** Copy segment-map mbRole values onto wled.magicband.roles for the MagicBand effect. */
+void attachMbRoles(JsonObject wled, JsonObject segMap);
+
 void seedWledFromSegmentMap(JsonObject wled, JsonObject segMap,
                             JsonObject globalLook, bool hasGlobalLook,
                             bool sourceIsGlobal = false);

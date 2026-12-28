@@ -319,6 +319,31 @@ export const MB_SEGMENT_META = [
 /** Mask keys for segment map `maskAssignment` / extract `maskColor` targets. */
 export const MB_SEG_KEYS = MB_SEGMENT_META.map((s) => s.id);
 
+/** MagicBand effect role for a segment. Separate from maskAssignment, which only routes solid colors. */
+export const MB_ROLE_OPTS = [
+  { value: 'all', label: 'Walk the band', searchText: 'all walk band default' },
+  { value: 'outer', label: 'Outer', searchText: 'outer ring' },
+  { value: 'inner', label: 'Inner', searchText: 'inner ring' },
+  { value: '0', label: 'LED 0 center', searchText: '0 center band0' },
+  { value: '1', label: 'LED 1 top right', searchText: '1 top right band1' },
+  { value: '2', label: 'LED 2 bottom right', searchText: '2 bottom right band2' },
+  { value: '3', label: 'LED 3 bottom left', searchText: '3 bottom left band3' },
+  { value: '4', label: 'LED 4 top left', searchText: '4 top left band4' },
+];
+
+const MB_ROLE_SET = new Set(MB_ROLE_OPTS.map((o) => o.value));
+
+/** Keep a known role. Corner and band names collapse to the LED index the effect uses. */
+export function normalizeMbRole(raw) {
+  if (raw === 0 || raw === '0' || raw === 'band0' || raw === 'center') return raw === 'center' ? 'inner' : '0';
+  if (raw === 1 || raw === '1' || raw === 'band1' || raw === 'topRight') return '1';
+  if (raw === 2 || raw === '2' || raw === 'band2' || raw === 'bottomRight') return '2';
+  if (raw === 3 || raw === '3' || raw === 'band3' || raw === 'bottomLeft') return '3';
+  if (raw === 4 || raw === '4' || raw === 'band4' || raw === 'topLeft') return '4';
+  if (typeof raw === 'string' && MB_ROLE_SET.has(raw)) return raw;
+  return 'all';
+}
+
 export const MB_ANIMATION_META = [
   { key: 'E90C', label: 'Show FX (Taste the Rainbow)' },
   { key: 'E90E', label: 'Flash' },

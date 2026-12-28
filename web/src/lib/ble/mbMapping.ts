@@ -1,6 +1,6 @@
 // Dynamic packet/rule JSON — typed incrementally; keep JS-era inference from blocking tsc.
 // @ts-nocheck
-import { DEFAULT_MB_WLED_COLORS, MB_SEG_KEYS, MB_SEGMENT_META, defaultRandomPaletteIndices, normalizeRandomPool, normalizeBlendModeId, bmToBlendModeId, blendModeIdToBm } from './mbConstants';
+import { DEFAULT_MB_WLED_COLORS, MB_SEG_KEYS, MB_SEGMENT_META, defaultRandomPaletteIndices, normalizeRandomPool, normalizeBlendModeId, bmToBlendModeId, blendModeIdToBm, normalizeMbRole } from './mbConstants';
 import { defaultGradientMap, normalizeGradientMap } from './mbGradients';
 import { activeSegmentsFromPreset, buildRecalledSegment, formatSegRange, withResolvedGlobalCol } from '../wled/capture';
 
@@ -347,6 +347,7 @@ export function createEmptySegment(overrides = {}) {
     presetVariables: {},
     colors: ['', '', ''],
     maskAssignment: 'all',
+    mbRole: 'all',
     ...overrides,
   };
 }
@@ -414,6 +415,7 @@ export function mergeImportedSegmentsIntoMap(existingSegments, importedSegments)
         id: merged[idx].id,
         name: merged[idx].name,
         maskAssignment: merged[idx].maskAssignment,
+        mbRole: merged[idx].mbRole,
         presetId: merged[idx].presetId,
         presetVariables: merged[idx].presetVariables,
       };
@@ -1652,6 +1654,7 @@ export function normalizeSegment(raw) {
     presetVariables: normalizePresetVariables(raw.presetVariables),
     colors: [0, 1, 2].map((i) => normalizeHexOrEmpty(colorsSrc[i])),
     maskAssignment,
+    mbRole: normalizeMbRole(raw.mbRole),
   };
 }
 
@@ -2265,6 +2268,25 @@ export function presetWledForBoard(preset, segmentMaps) {
   }
   // Always set ledmap (mirrors firmware) so preview/sync match applyPreset even at 0.
   wled.ledmap = resolvePresetLedmap(preset, segmentMaps);
+  const roleMap = preset?.segmentMapId === CUSTOM_SEGMENT_MAP_ID
+    ? preset.customSegmentMap
+    : (segmentMaps || []).find((m) => m.id === preset?.segmentMapId);
+  attachMbRoles(wled, roleMap);
+  return wled;
+}
+
+/** Roles the MagicBand effect reads. Segments left on "all" keep the default walk. */
+export function attachMbRoles(wled, segmentMap) {
+  if (!wled || !segmentMap) return wled;
+  const roles = [];
+  for (const seg of segmentMap.segments || []) {
+    const role = normalizeMbRole(seg?.mbRole);
+    if (role === 'all') continue;
+    const id = Number(seg?.wledSegId);
+    if (!Number.isFinite(id) || id < 0) continue;
+    roles.push({ id, role });
+  }
+  if (roles.length) wled.magicband = { ...(wled.magicband || {}), roles };
   return wled;
 }
 
