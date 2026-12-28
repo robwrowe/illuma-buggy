@@ -2568,6 +2568,87 @@ export const DIRECT_SHOW_RULES = [
           }
         ],
         "instruction": "D23D"
+      },
+      {
+        "name": "sx-d13d",
+        "source": "payloadBits",
+        "offset": 3,
+        "fallbackValue": 0,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 8,
+        "paletteMap": false,
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "sx"
+          }
+        ],
+        "instruction": "D13D"
+      },
+      {
+        "name": "ix-d13d",
+        "source": "payloadBits",
+        "offset": 4,
+        "fallbackValue": 128,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 8,
+        "paletteMap": false,
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "ix"
+          }
+        ],
+        "instruction": "D13D"
+      },
+      {
+        "name": "c3-d13d",
+        "source": "payloadBits",
+        "offset": 2,
+        "fallbackValue": 0,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 5,
+        "paletteMap": false,
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "c3"
+          }
+        ],
+        "instruction": "D13D"
+      },
+      {
+        "name": "c2-d13d",
+        "source": "payloadBits",
+        "offset": 0,
+        "fallbackValue": 0,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 1,
+        "paletteMap": false,
+        "curve": {
+          "type": "linear",
+          "inMin": 0,
+          "inMax": 0,
+          "outMin": 0,
+          "outMax": 0,
+          "exponent": 2,
+          "outScale": 50
+        },
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "c2"
+          }
+        ],
+        "instruction": "D13D"
       }
     ],
     "presetId": "",
@@ -2593,8 +2674,7 @@ export const DIRECT_SHOW_RULES = [
           "mode": "default"
         },
         "ix": {
-          "mode": "custom",
-          "value": 0
+          "mode": "stored"
         },
         "blend": {
           "mode": "stored"
@@ -2604,8 +2684,7 @@ export const DIRECT_SHOW_RULES = [
           "value": 64
         },
         "c2": {
-          "mode": "custom",
-          "value": 32
+          "mode": "stored"
         },
         "c3": {
           "mode": "stored"

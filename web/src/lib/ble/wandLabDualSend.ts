@@ -16,6 +16,7 @@ import { fireShowOnWled, type ShowWledFireMode } from './showWledFire';
 
 export const DUAL_SEND_FLAG_KEY = 'wandlab-also-wled';
 export const DUAL_SEND_MODE_KEY = 'wandlab-wled-mode';
+export const REDUCE_ANIMATION_KEY = 'wandlab-reduce-animation';
 
 let liveConfig = null;
 
@@ -57,6 +58,18 @@ export function readDualSendMode(): ShowWledFireMode {
 
 export function writeDualSendMode(mode: ShowWledFireMode) {
   localStorage.setItem(DUAL_SEND_MODE_KEY, mode === 'direct' ? 'direct' : 'rules');
+}
+
+export function readReduceAnimation() {
+  try {
+    return localStorage.getItem(REDUCE_ANIMATION_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function writeReduceAnimation(on: boolean) {
+  localStorage.setItem(REDUCE_ANIMATION_KEY, on ? '1' : '0');
 }
 
 export function readDualSendWledIp() {
@@ -152,12 +165,15 @@ export async function mirrorPacketToWled(hexOrBytes) {
   if (!host) throw new Error('Enter a WLED IP');
   const config = readActiveConfig();
   try {
+    const unitNumber = Number(config.mbMapping?.unitNumber);
     return await fireShowOnWled({
       hex: hexOrBytes,
       mode: readDualSendMode(),
       mapping: config.mbMapping || null,
       presets: config.presets || [],
       wledIp: host,
+      unitNumber: Number.isFinite(unitNumber) ? unitNumber : 0,
+      reduceAnimation: readReduceAnimation(),
     });
   } catch (err) {
     if (isUnmatchedLook(err)) return { skipped: true, reason: err.message };

@@ -5,6 +5,7 @@
 | [disney-ble-protocol.md](./disney-ble-protocol.md) | **Canonical reference** — Disney `0x0183` BLE packets, palette table, E9 commands, Illuma firmware behavior |
 | [e9-parser-and-effect-mapping.md](./e9-parser-and-effect-mapping.md) | E9 parser tiers, effect-class mapping, app-side WLED routing |
 | [wled-magicband-led-roles.md](./wled-magicband-led-roles.md) | How Illuma sends MagicBand segment roles to this WLED build |
+| [wled-usermod-packet-qa-handoff.md](./wled-usermod-packet-qa-handoff.md) | Packet QA items that need MagicBand usermod work (web already plans the match) |
 | [starlight-wand-codes.md](./starlight-wand-codes.md) | Starlight Bubble Wand packets, effects, testing |
 | [magic-band-bluetooth-codes.md](./magic-band-bluetooth-codes.md) | Archived [emcot.world](https://emcot.world/Disney_MagicBand%2B_Bluetooth_Codes) community wiki (detailed byte breakdowns) |
 | [c4-fab50-statue-flag.md](./c4-fab50-statue-flag.md) | **Hypothesis** — `0xC4` tagged `STATUE?` / `C4_STATUE_CANDIDATE` (Fab 50 statue candidate; no decode) |

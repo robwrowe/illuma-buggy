@@ -229,6 +229,34 @@ export function bandGroupForUnit(split: BandColorSplit | null, unit: number): Ba
   return split.groups.find((g) => n >= g.from && n <= g.to) || split.groups[split.groups.length - 1] || null;
 }
 
+export interface PacketAudienceInfo {
+  kind: BandColorSplit['cause'];
+  short: string;
+  detail: string;
+  forUnit: string | null;
+  groups: BandColorGroup[];
+}
+
+/** Labels packets whose look depends on band unit / ID. */
+export function packetAudienceInfo(payload: number[] | string, unit = 0): PacketAudienceInfo | null {
+  const split = findBandColorSplitFromPayload(payload);
+  if (!split) return null;
+  const chosen = bandGroupForUnit(split, unit);
+  const rangeLabel = split.groups
+    .map((g) => `ID ${g.from}–${g.to}`)
+    .join(' · ');
+  const short = split.cause === 'unit-condition'
+    ? `Unit split ${rangeLabel}`
+    : `Gradient by ID ${rangeLabel}`;
+  return {
+    kind: split.cause,
+    short,
+    detail: split.sentence,
+    forUnit: chosen ? `${chosen.name} (unit ${unit & 0xff})` : null,
+    groups: split.groups,
+  };
+}
+
 export function unitForBandGroup(split: BandColorSplit | null, groupIndex: number) {
   const g = split?.groups[groupIndex] || split?.groups[0];
   if (!g) return 0;

@@ -1,4 +1,4 @@
-import { Group, Text } from '@mantine/core';
+import { Badge, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { MB_LED_OFF, previewShowCommand } from '../../lib/ble/mbFiveLeds';
 
 export function PacketColorPreview({
@@ -10,9 +10,18 @@ export function PacketColorPreview({
   const leds = preview?.leds || [];
   const stops = preview?.stops || [];
   const durationLabel = preview?.durationLabel || '';
+  const audience = preview?.audience;
   const chips = kind === 'gradient' ? stops : leds;
 
   return (
+    <Stack gap={4}>
+    {audience ? (
+      <Tooltip label={`${audience.detail}${audience.forUnit ? ` — This config: ${audience.forUnit}` : ''}`} multiline maw={280}>
+        <Badge size="xs" variant="light" color={audience.kind === 'unit-condition' ? 'grape' : 'indigo'}>
+          {audience.short}
+        </Badge>
+      </Tooltip>
+    ) : null}
     <Group gap={6} wrap="nowrap" aria-label={kind === 'gradient' ? 'MagicBand gradient' : 'MagicBand LEDs'}>
       {chips.length ? chips.map((hex, i) => (
         <div
@@ -34,5 +43,9 @@ export function PacketColorPreview({
         <Text size="xs" c="dimmed" ff="monospace">{durationLabel}</Text>
       ) : null}
     </Group>
+    {audience?.forUnit ? (
+      <Text size="xs" c="dimmed">Band unit {audience.forUnit}</Text>
+    ) : null}
+    </Stack>
   );
 }

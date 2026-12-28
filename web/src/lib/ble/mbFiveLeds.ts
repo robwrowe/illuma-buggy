@@ -1,7 +1,7 @@
 import { disneyPayload, e9ShowProgram, e9ShowRecord, hexToBytes } from './e9Decode';
 import { splitShowInstructions } from './mbInstructions';
 import { wrapShowPacket } from './mbShowProgram';
-import { findBandColorSplit } from './mbBandGroups';
+import { findBandColorSplit, packetAudienceInfo } from './mbBandGroups';
 import { DIRECT_SHOW_MAPPING } from './mbDirectShowTable';
 import { DEFAULT_MB_WLED_COLORS } from './mbConstants';
 import {
@@ -164,14 +164,16 @@ export function previewShowCommand(hex, mode: ShowWledFireMode, mapping, _bandUn
     const program = e9ShowProgram(bytes);
     const timing = timingFromPayload(bytes);
     if (!program?.length) {
-      return { kind: 'leds' as const, leds: [], stops: [], ...timing };
+      return { kind: 'leds' as const, leds: [], stops: [], audience: null, ...timing };
     }
+    const audience = packetAudienceInfo(bytes, _bandUnit);
     return {
       ...previewMagicBandLook(program, mappingColors(mode, mapping), mode === 'direct' ? DIRECT_SHOW_MAPPING : mapping),
+      audience,
       ...timing,
     };
   } catch {
-    return { kind: 'leds' as const, leds: [], stops: [], durationMs: null, durationLabel: '' };
+    return { kind: 'leds' as const, leds: [], stops: [], audience: null, durationMs: null, durationLabel: '' };
   }
 }
 

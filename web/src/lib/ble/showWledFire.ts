@@ -15,6 +15,8 @@ import {
   extractFireControls,
 } from './directWledFire';
 import { resolveDirectShowPayload } from './mbBandGroups';
+import { applyDualColorRingLayout, dualColorRingFromProgram } from './mbFireLayout';
+import { applyReduceAnimation } from './mbFireTuning';
 import { wrapShowPacket } from './mbShowProgram';
 import { DIRECT_SHOW_MAPPING } from './mbDirectShowTable';
 import { fetchMagicBandIds } from '../wled/catalog';
@@ -35,6 +37,8 @@ export interface ShowWledFireInput {
   presets?: unknown[];
   magicband?: { firstFx: number; pal: number } | null;
   wledIp?: string;
+  unitNumber?: number;
+  reduceAnimation?: boolean;
 }
 
 function rgbHex(rgb) {
@@ -110,7 +114,9 @@ export function planShowWledFire(input: ShowWledFireInput) {
   const { bytes: rawBytes, wrapped } = normalizeShowFirePayload(input.hex);
   // Direct looks are single-band usermod effects. They exclude 898351 and D04D
   // because the full mapping has replacement rules the nine-look table does not.
-  const bytes = mode === 'direct' ? resolveDirectShowPayload(rawBytes) : rawBytes;
+  const unit = Number(input.unitNumber);
+  const bandUnit = Number.isFinite(unit) ? (unit & 0xff) : 0;
+  const bytes = mode === 'direct' ? resolveDirectShowPayload(rawBytes, bandUnit) : rawBytes;
   const mapping = mappingForMode(mode, input.mapping);
   const matched = findMatchingRule(bytes, mapping.rules || []);
   if (!matched) {
@@ -128,13 +134,20 @@ export function planShowWledFire(input: ShowWledFireInput) {
     timingModels: mapping.timingModels || [],
     gradients: mapping.gradients || null,
   });
-  const payload = buildDirectRuleWledPayload({
+  let payload = buildDirectRuleWledPayload({
     rule,
     segmentMaps,
     presets: input.presets || [],
     choices: choicesFromPreview(rule, extracts),
     magicband: input.magicband || null,
   });
+  const program = e9ShowProgram(bytes);
+  const dualRing = program ? dualColorRingFromProgram(program) : null;
+  if (dualRing && (matched.name === 'mb_twinkle' || matched.name === 'mb_shimmer')) {
+    payload = applyDualColorRingLayout(payload, dualRing);
+  }
+  const reduceAnimation = input.reduceAnimation !== false;
+  payload = applyReduceAnimation(payload, reduceAnimation);
   return {
     mode,
     wrapped,

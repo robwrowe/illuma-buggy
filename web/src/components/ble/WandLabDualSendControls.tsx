@@ -4,8 +4,10 @@ import {
   readDualSendEnabled,
   readDualSendMode,
   readDualSendWledIp,
+  readReduceAnimation,
   writeDualSendEnabled,
   writeDualSendMode,
+  writeReduceAnimation,
 } from '../../lib/ble/wandLabDualSend';
 import type { ShowWledFireMode } from '../../lib/ble/showWledFire';
 
@@ -13,6 +15,7 @@ export function WandLabDualSendControls() {
   const [enabled, setEnabled] = useState(() => readDualSendEnabled());
   const [mode, setMode] = useState<ShowWledFireMode>(() => readDualSendMode());
   const [wledIp, setWledIp] = useState(() => readDualSendWledIp());
+  const [reduceAnimation, setReduceAnimation] = useState(() => readReduceAnimation());
 
   return (
     <Group gap="sm" wrap="wrap" align="flex-end">
@@ -53,9 +56,19 @@ export function WandLabDualSendControls() {
             styles={{ input: { fontFamily: 'monospace' } }}
             w={160}
           />
+          <Checkbox
+            label="Reduce animation on WLED"
+            checked={reduceAnimation}
+            onChange={(e) => {
+              const on = e.currentTarget.checked;
+              writeReduceAnimation(on);
+              setReduceAnimation(on);
+            }}
+          />
           <Text size="xs" c="dimmed" maw={420}>
             Packet sends go to the simulator and WLED together.
             Test MB uses the built-in MagicBand looks. Rules mapping uses the rules currently loaded in this browser.
+            Reduce animation keeps the matched look but softens motion and brightness on the strip.
           </Text>
         </>
       )}

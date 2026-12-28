@@ -63,10 +63,13 @@ Send the roles in the same `/json/state` body as the look:
       { "id": 0, "role": "outer" },
       { "id": 1, "role": "inner" },
       { "id": 2, "role": "inner" }
-    ]
+    ],
+    "reduceAnimation": true
   }
 }
 ```
+
+`reduceAnimation` (default on from Wand Lab) asks the usermod to keep the matched effect but soften motion and peak brightness. See [wled-usermod-packet-qa-handoff.md](./wled-usermod-packet-qa-handoff.md).
 
 `id` is the WLED segment id, `wledSegId` on the map. Leave out segments whose role is `all`.
 

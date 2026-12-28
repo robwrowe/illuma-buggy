@@ -59,7 +59,7 @@ const pulse = planShowWledFire({
 const pulseSeg = activeSeg(pulse.payload);
 assert(pulse.match.name === 'mb_pulse', 'direct D241 matches mb_pulse');
 assert(pulseSeg?.fx === 228, 'pulse fx is magicband.firstFx + 5');
-assert(pulseSeg?.c2 === 32, 'D241 pulse keeps c2 32');
+assert(pulseSeg?.c2 == null || pulseSeg?.c2 === 64, 'D241 pulse uses stored/default c2 (not forced ix=0)');
 assert(!pulse.extracts.some((ex) => ex.name === 'c2-5a'), 'D241 skips missing 5A c2 extract');
 assert(!pulse.extracts.some((ex) => ex.name === 'c2-d23d'), 'D241 skips missing D23D c2 extract');
 
@@ -136,8 +136,20 @@ assert(activeSeg(grad86.payload)?.col?.[0]?.[0] === 21, 'unit 0 keeps the first 
 
 const sparkle = planShowWledFire({ hex: SPARKLE_8F, mode: 'direct', magicband: MAGICBAND });
 assert(sparkle.match.name === 'mb_twinkle', 'builtin 8F sparkle matches mb_twinkle');
+assert((sparkle.payload.seg || []).length === 2, '8F twinkle splits inner/outer segments');
+assert(sparkle.payload.magicband?.roles?.length === 2, '8F twinkle assigns outer+inner roles');
+assert(sparkle.payload.magicband?.reduceAnimation === true, 'reduce animation defaults on');
 assert(activeSeg(sparkle.payload)?.col?.[0]?.[0] === 18, '8F keeps yellow centre');
 assert(activeSeg(sparkle.payload)?.col?.[0]?.[1] === 13, '8F keeps pink ring');
+
+const gradPreview = previewShowCommand(GRAD_8B, 'direct', null, 0);
+assert(gradPreview.audience?.kind === 'gradient-position', 'gradient packet shows ID-range badge');
+
+const MIX_INTENSE = 'E100E91400680F404358F44882D0653FD1462AF6307BA1B0';
+const intense = planShowWledFire({ hex: MIX_INTENSE, mode: 'direct', magicband: MAGICBAND, reduceAnimation: false });
+assert(intense.match.name === 'mb_color_mix', '4882 mix matches mb_color_mix');
+const intenseSoft = planShowWledFire({ hex: MIX_INTENSE, mode: 'direct', magicband: MAGICBAND });
+assert(activeSeg(intenseSoft.payload)?.ix != null, 'reduce animation scales ix on strip');
 
 const shimmer = planShowWledFire({ hex: SHIMMER_AB, mode: 'direct', magicband: MAGICBAND });
 assert(shimmer.match.name === 'mb_shimmer', 'builtin AB shimmer matches mb_shimmer');

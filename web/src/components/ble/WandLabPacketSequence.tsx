@@ -360,7 +360,8 @@ export function WandLabPacketSequence({
       </Group>
       <Text size="xs" c="dimmed">
         Each packet shows the MagicBand LEDs it lights, or gradient stops as squares.
-        Duration comes from the packet timing. Test MB uses the built-in palette. Rules mapping uses the palette currently loaded in this browser.
+        Purple/indigo badges mark unit-ID or gradient-ID splits (only some bands see each colour).
+        Duration comes from the packet timing. Band unit for “this config” comes from MB mapping unit number.
       </Text>
 
       {packets.length > 0 && (
