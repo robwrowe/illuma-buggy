@@ -231,6 +231,26 @@ const spacedCenter = activeSegs(spaced).find((s) => s.id === 2);
 assert(spacedAll?.col?.[0]?.join(',') === '255,0,0', 'first color extract stays red when a parameter sits between colors');
 assert(spacedCenter?.col?.[0]?.join(',') === '0,255,0', 'second color extract is green, not the third palette slot');
 
+const slotMap = {
+  ...map,
+  segments: map.segments.map((s) => ({ ...s, maskAssignment: 'all' })),
+};
+const slotFire = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'map1',
+    extract: [{
+      ...colorExtract,
+      name: 'slot1',
+      targets: [{ kind: 'maskColor', mask: 'all', colorSlot: 1 }],
+    }],
+  },
+  segmentMaps: [slotMap],
+  choices: { 0: { color: '#0000ff' } },
+});
+const slotSeg = activeSegs(slotFire).find((s) => s.id === 1);
+assert(slotSeg?.col?.[1]?.join(',') === '0,0,255', 'mask color can write color slot 1');
+assert(slotSeg?.col?.[0]?.join(',') === '17,17,17', 'mask color slot 1 leaves the stored slot 0 color');
+
 const memoryStore = {};
 globalThis.localStorage = {
   getItem: (key) => (Object.prototype.hasOwnProperty.call(memoryStore, key) ? memoryStore[key] : null),

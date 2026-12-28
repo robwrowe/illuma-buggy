@@ -377,7 +377,10 @@ function compactExtractTargets(targets: unknown): unknown[] | undefined {
       continue;
     }
     if (kind === 'maskColor') {
-      out.push({ k: 'maskColor', m: tgt.mask || 'all' });
+      const entry: Record<string, unknown> = { k: 'maskColor', m: tgt.mask || 'all' };
+      const slot = Number(tgt.colorSlot ?? tgt.c);
+      if (slot === 1 || slot === 2) entry.c = slot;
+      out.push(entry);
       continue;
     }
     out.push({ ...tgt });

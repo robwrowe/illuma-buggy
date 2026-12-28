@@ -2116,8 +2116,10 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
       };
 
-      auto applyMaskColor = [&](const char* mask) {
+      auto applyMaskColor = [&](const char* mask, int slot) {
         if (!mask || !mask[0]) mask = "all";
+        if (slot < 0) slot = 0;
+        if (slot > 2) slot = 2;
         if (!segMap.isNull()) {
           JsonArray defs = segMap["segments"].as<JsonArray>();
           if (!defs.isNull()) {
@@ -2128,7 +2130,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
               if (strcmp(assign, "ignore") == 0) continue;
               if (strcmp(assign, mask) != 0) continue;
               JsonObject segObj = ensureWledSegByLocalId(wled.as<JsonObject>(), def);
-              paintExtractColor(segObj, 0);
+              paintExtractColor(segObj, slot);
             }
           }
           return;
@@ -2152,12 +2154,12 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
             segObj["fx"] = 0;
             segObj["on"] = true;
           }
-          paintExtractColor(segObj, 0);
+          paintExtractColor(segObj, slot);
         }
       };
 
       // Verbose editor: {kind,segmentId,colorSlot,...}
-      // Compact wire:   segmentColor → {s|ss,c?} (kind omitted); maskColor → {k,m}
+      // Compact wire:   segmentColor → {s|ss,c?} (kind omitted); maskColor → {k,m,c?}
       auto dispatchTarget = [&](JsonObject tgt) {
         const char* kind = tgt["kind"] | "";
         if (!kind[0] && tgt.containsKey("k")) kind = tgt["k"] | "";
@@ -2193,7 +2195,8 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         }
         if (strcmp(kind, "maskColor") == 0) {
           const char* mask = tgt.containsKey("m") ? (tgt["m"] | "all") : (tgt["mask"] | "all");
-          applyMaskColor(mask);
+          int slot = tgt.containsKey("c") ? (tgt["c"] | 0) : (tgt["colorSlot"] | 0);
+          applyMaskColor(mask, slot);
           return;
         }
         if (strcmp(kind, "segmentField") == 0) {
@@ -2206,7 +2209,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
           return;
         }
         if (strcmp(kind, "color") == 0) {
-          applyMaskColor(tgt["segment"] | "all");
+          applyMaskColor(tgt["segment"] | "all", 0);
           return;
         }
         if (strcmp(kind, "wledField") == 0) {

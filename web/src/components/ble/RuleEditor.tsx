@@ -24,7 +24,7 @@ import {
 import { SearchableSelect } from '../shared/SearchableSelect';
 import { SectionHead } from '../shared/SectionHead';
 import { AppButton, AppCard } from '../shared/styles';
-import { SegmentOverrideTable } from './SegmentOverrideTable';
+import { RuleEffectLookEditor, SegmentOverrideTable } from './SegmentOverrideTable';
 import { CopyPasteButtons, RULE_CLIP, RuleClipProvider, useRuleClip } from './ruleClipboard';
 import { MB_SEGMENT_META } from '../../lib/ble/mbConstants';
 import {
@@ -63,7 +63,7 @@ import {
   normalizeMbMapping,
   normalizeRuleTiming,
   normalizeSegmentOverrides,
-  normalizeSegmentSourceMode,
+  resolveRuleSegmentSourceMode,
   normalizeStartTransition,
   normalizeStopTransition,
   reindexRulePriorities,
@@ -1356,15 +1356,33 @@ function TargetRowEditor({ target, segmentOpts, onChange, onDelete }) {
           </>
         )}
         {target.kind === 'maskColor' && (
-          <SearchableSelect
-            label="Mask"
-            size="xs"
-            flex={1}
-            value={target.mask || 'all'}
-            onChange={(mask) => onChange({ ...target, kind: 'maskColor', mask })}
-            options={MASK_OPTS}
-            allowEmpty={false}
-          />
+          <>
+            <SearchableSelect
+              label="Mask"
+              size="xs"
+              flex={1}
+              value={target.mask || 'all'}
+              onChange={(mask) => onChange({ ...target, kind: 'maskColor', mask, colorSlot: target.colorSlot ?? 0 })}
+              options={MASK_OPTS}
+              allowEmpty={false}
+            />
+            <SearchableSelect
+              label="Color Slot"
+              size="xs"
+              flex={1}
+              value={String(target.colorSlot ?? 0)}
+              onChange={(v) =>
+                onChange({
+                  ...target,
+                  kind: 'maskColor',
+                  mask: target.mask || 'all',
+                  colorSlot: parseInt(String(v), 10) || 0,
+                })
+              }
+              options={COLOR_SLOT_OPTS}
+              allowEmpty={false}
+            />
+          </>
         )}
         {target.kind === 'segmentField' && (
           <>
@@ -2904,17 +2922,6 @@ function RuleCard({
     label: segmentLabel(s),
     searchText: `${s.name || ''} ${s.id} ${s.start} ${s.stop}`,
   }));
-  const fxOpts = (effectOptions || []).map((e) => ({
-    value: String(e.id),
-    label: e.name,
-    searchText: `${e.id} ${e.name}`,
-  }));
-  const palOpts = (paletteOptions || []).map((p) => ({
-    value: String(p.id),
-    label: p.name,
-    searchText: `${p.id} ${p.name}`,
-  }));
-
   return (
     <AppCard p="sm" mb="xs" style={{ opacity: rule.enabled === false ? 0.65 : 1 }}>
       <Group justify="space-between" wrap="wrap" gap="xs">
@@ -3055,105 +3062,6 @@ function RuleCard({
             options={presetOpts}
             allowEmpty
           />
-          {!rule.presetId && (
-            <Stack gap="xs">
-              <Checkbox
-                label="Set a global effect (no preset)"
-                checked={!!effect.enabled}
-                onChange={(e) =>
-                  onChange({
-                    ...rule,
-                    effect: {
-                      ...(rule.effect || createEmptyRuleEffect()),
-                      enabled: e.target.checked,
-                    },
-                  })
-                }
-              />
-              {effect.enabled && (
-                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                  <SearchableSelect
-                    label="Effect"
-                    size="xs"
-                    flex={1}
-                    value={(() => {
-                      const offset = Number(effect.mbFxOffset);
-                      const firstFx = Number(magicband?.firstFx);
-                      if (Number.isFinite(offset) && offset >= 0 && Number.isFinite(firstFx) && firstFx >= 0) {
-                        return String(Math.round(firstFx) + Math.round(offset));
-                      }
-                      return effect.fx >= 0 ? String(effect.fx) : '';
-                    })()}
-                    onChange={(v) => {
-                      const id = v === '' ? -1 : parseInt(String(v), 10);
-                      const firstFx = Number(magicband?.firstFx);
-                      const offset = Number.isFinite(firstFx) && id >= firstFx && id <= firstFx + 9
-                        ? id - firstFx
-                        : -1;
-                      const next = { ...effect, fx: offset >= 0 ? -1 : id };
-                      if (offset >= 0) next.mbFxOffset = offset;
-                      else delete next.mbFxOffset;
-                      onChange({ ...rule, effect: next });
-                    }}
-                    options={fxOpts}
-                    placeholder="(Solid)"
-                    allowEmpty
-                  />
-
-                  <SearchableSelect
-                    label="Palette"
-                    size="xs"
-                    flex={1}
-                    value={effect.mbPalette && Number(magicband?.pal) >= 0
-                      ? String(magicband.pal)
-                      : (effect.pal >= 0 ? String(effect.pal) : '')}
-                    onChange={(v) => {
-                      const id = v === '' ? -1 : parseInt(String(v), 10);
-                      const mbPal = Number(magicband?.pal);
-                      const next = { ...effect, pal: id };
-                      if (Number.isFinite(mbPal) && id === mbPal) next.mbPalette = true;
-                      else delete next.mbPalette;
-                      onChange({ ...rule, effect: next });
-                    }}
-                    options={palOpts}
-                    placeholder="(none)"
-                    allowEmpty
-                  />
-
-                  <Slider
-                    label={(val) => `Speed (${val})`}
-
-                    size="md"
-                    flex={1}
-                    min={0}
-                    max={255}
-                    value={effect.sx ?? 128}
-                    onChange={(v) => onChange({ ...rule, effect: { ...effect, sx: v } })}
-                  />
-
-                  <Slider
-                    label={(val) => `Intensity (${val})`}
-                    size="md"
-                    flex={1}
-                    min={0}
-                    max={255}
-                    value={effect.ix ?? 128}
-                    onChange={(v) => onChange({ ...rule, effect: { ...effect, ix: v } })}
-                  />
-                </SimpleGrid>
-              )}
-            </Stack>
-          )}
-
-          <DirectWledFirePanel
-            rule={rule}
-            presets={presets}
-            segmentMaps={segmentMaps}
-            colors={paletteColors}
-            wledIp={wledIp}
-            onWledIpChange={onWledIpChange}
-          />
-
           <SearchableSelect
             label="Segment Map"
             size="xs"
@@ -3171,38 +3079,71 @@ function RuleCard({
                 Edit segments →
               </AppButton>
               <Text size="xs" c="dimmed">
-                Geometry and map defaults live in Segment Maps. Rule segment sources (global or
-                per-segment) are below.
+                Geometry, map defaults, and MagicBand roles live in Segment Maps. The look for
+                every segment, or per-segment overrides, is below.
               </Text>
             </Stack>
+          )}
+          {!rule.presetId && !selectedMap && (
+            <RuleEffectLookEditor
+              effect={effect}
+              effectOptions={effectOptions}
+              paletteOptions={paletteOptions}
+              magicband={magicband}
+              onChange={(nextEffect) => onChange({ ...rule, effect: nextEffect })}
+            />
           )}
           {selectedMap && (
             <SegmentOverrideTable
               segments={selectedMap.segments || []}
               segmentOverrides={rule.segmentOverrides || {}}
-              segmentSourceMode={rule.segmentSourceMode}
+              segmentSourceMode={resolveRuleSegmentSourceMode(
+                rule.segmentSourceMode,
+                rule.segmentOverrides,
+              )}
               extracts={rule.extract || []}
               effectOptions={effectOptions}
               paletteOptions={paletteOptions}
+              ruleEffect={effect}
+              magicband={magicband}
+              onRuleEffectChange={!rule.presetId
+                ? (nextEffect) => onChange({ ...rule, effect: nextEffect })
+                : undefined}
+              hideLookFields={!!rule.presetId}
               onChange={(patch) => onChange({ ...rule, ...patch })}
               headerActions={
                 <CopyPasteButtons
                   kind={RULE_CLIP.segmentSources}
                   getData={() => ({
                     segmentOverrides: normalizeSegmentOverrides(rule.segmentOverrides || {}),
-                    segmentSourceMode: normalizeSegmentSourceMode(rule.segmentSourceMode),
+                    segmentSourceMode: resolveRuleSegmentSourceMode(
+                      rule.segmentSourceMode,
+                      rule.segmentOverrides,
+                    ),
                   })}
                   onPaste={(data) =>
                     onChange({
                       ...rule,
                       segmentOverrides: normalizeSegmentOverrides(data?.segmentOverrides),
-                      segmentSourceMode: normalizeSegmentSourceMode(data?.segmentSourceMode),
+                      segmentSourceMode: resolveRuleSegmentSourceMode(
+                        data?.segmentSourceMode,
+                        data?.segmentOverrides,
+                      ),
                     })
                   }
                 />
               }
             />
           )}
+
+          <DirectWledFirePanel
+            rule={rule}
+            presets={presets}
+            segmentMaps={segmentMaps}
+            colors={paletteColors}
+            wledIp={wledIp}
+            onWledIpChange={onWledIpChange}
+          />
 
           <CollapsibleBlock
             title="Timing"

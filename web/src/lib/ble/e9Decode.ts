@@ -1107,8 +1107,9 @@ export function formatExtractTargetLabel(target, segmentMap) {
     case 'maskColor': {
       const mask = target.mask || 'all';
       const hits = segs.filter((s) => s.maskAssignment === mask);
-      if (!hits.length) return `maskColor ${mask} (no segments)`;
-      return `maskColor ${mask} → ${hits.map(displayName).join(', ')}`;
+      const slot = target.colorSlot ?? target.c ?? 0;
+      if (!hits.length) return `maskColor ${mask} col${slot} (no segments)`;
+      return `maskColor ${mask} col${slot} → ${hits.map(displayName).join(', ')}`;
     }
     case 'segmentField':
       return `segField ${segName(target.segmentId)}.${target.field || '?'}`;

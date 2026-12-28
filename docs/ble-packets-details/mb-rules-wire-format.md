@@ -86,7 +86,7 @@ defaults (`c1`/`c2`=128, `c3`=16, `o*`=false); on `fx`/`pal`/`sx`/`ix` it uses
 
 ```json
 { "kind": "segmentColor", "segmentId": "segqq2wflj", "colorSlot": 1 }
-{ "kind": "maskColor", "mask": "all" }
+{ "kind": "maskColor", "mask": "all", "colorSlot": 0 }
 ```
 
 ### Compact
@@ -94,7 +94,7 @@ defaults (`c1`/`c2`=128, `c3`=16, `o*`=false); on `fx`/`pal`/`sx`/`ix` it uses
 | Kind | Wire |
 |------|------|
 | `segmentColor` | `{ "s": "<segmentId>", "c": <colorSlot> }` — `kind` omitted (firmware defaults to `segmentColor`). Multi-seg: `"ss": ["id1","id2"]` instead of `s`. |
-| `maskColor` | `{ "k": "maskColor", "m": "all" }` |
+| `maskColor` | `{ "k": "maskColor", "m": "all" }` — optional `"c": <colorSlot>` when the slot is 1 or 2 |
 | `ignore` | Dropped from wire |
 | Other / future | Pass through verbose object |
 

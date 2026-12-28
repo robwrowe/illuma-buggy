@@ -17,14 +17,13 @@ export function PresetSegmentsTab({
   return (
     <Stack gap="sm" maw={720}>
       <Text size="sm" c="dimmed">
-        Per-segment sources for the map selected on the Maps tab
+        Same look on every segment of the map selected on the Maps tab
         {sel.segmentMapId === CUSTOM_SEGMENT_MAP_ID
           ? ' (custom to this preset)'
           : activeMap
             ? ` (“${activeMap.name}”)`
             : ''}
-        . Choose stored / default / custom for each property. Reverse and Mirror are
-        per-segment: Inherit, On, or Off.
+        , or turn on per-segment overrides. Reverse and Mirror stay per segment.
       </Text>
 
       {!hasMap && (

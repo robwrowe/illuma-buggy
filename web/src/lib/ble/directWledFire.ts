@@ -566,10 +566,11 @@ function applyExtractChoices(wled, rule, ruleMap, choices) {
       }
       if ((kind === 'maskColor' || kind === 'color') && controls.wantsColor) {
         const mask = kind === 'color' ? (tgt.segment || 'all') : (tgt.m || tgt.mask || 'all');
+        const slot = tgt.c ?? tgt.colorSlot ?? 0;
         (ruleMap?.segments || []).forEach((def) => {
           const assign = def?.maskAssignment || '';
           if (assign === 'ignore' || assign !== mask) return;
-          paint(ensureWledSeg(wled, def), 0);
+          paint(ensureWledSeg(wled, def), slot);
         });
         return;
       }
