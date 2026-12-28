@@ -10,6 +10,7 @@ import {
   ruleWithPresentExtracts,
 } from '../src/lib/ble/showWledFire.ts';
 import { e9ShowProgram, hexToBytes } from '../src/lib/ble/e9Decode.ts';
+import { previewShowCommand } from '../src/lib/ble/mbFiveLeds.ts';
 
 let failed = 0;
 
@@ -97,6 +98,54 @@ try {
 } catch {
   threw = true;
 }
+const UNIT_PULSE_RED_BLUE = 'E100E914004FD037F0D23D0213060EF58983510EE40C80BB';
+const UNIT_PULSE_PINK_VIOLET = 'E100E914006AD037F0D23D040F010EED8983510EE70C80B0';
+
+const unitBlue = planShowWledFire({
+  hex: UNIT_PULSE_RED_BLUE,
+  mode: 'direct',
+  magicband: MAGICBAND,
+});
+const unitBlueSeg = activeSeg(unitBlue.payload);
+assert(unitBlue.match.name === 'mb_pulse', '898351 pulse (red/blue) matches mb_pulse in direct mode');
+assert(unitBlueSeg?.fx === 228, '898351 pulse (red/blue) uses the pulse usermod');
+assert(unitBlueSeg?.col?.[0]?.[0] === 4, 'unit 0 keeps the blue 0E branch');
+
+const unitViolet = planShowWledFire({
+  hex: UNIT_PULSE_PINK_VIOLET,
+  mode: 'direct',
+  magicband: MAGICBAND,
+});
+const unitVioletSeg = activeSeg(unitViolet.payload);
+assert(unitViolet.match.name === 'mb_pulse', '898351 pulse (pink/violet) matches mb_pulse in direct mode');
+assert(unitVioletSeg?.fx === 228, '898351 pulse (pink/violet) uses the pulse usermod');
+assert(unitVioletSeg?.col?.[0]?.[0] === 7, 'unit 0 keeps the violet 0E branch');
+
+const GRAD_8B = 'E100E91200114896D00E8BD04D83D037F0D13D0504B0';
+const GRAD_86 = 'E100E91200184896D00E86D04D83D037F0D13D050AB0';
+const SPARKLE_8F = 'E100E90F00CF0F524D488FD1412AC8D1460701';
+const SHIMMER_AB = 'E200E913008F0FBDA1A1A1A17AEC5C0F2915291548ABB0';
+
+const grad8b = planShowWledFire({ hex: GRAD_8B, mode: 'direct', magicband: MAGICBAND });
+assert(grad8b.match.name === 'mb_pulse', 'D04D83 4896 pulse matches mb_pulse');
+assert(activeSeg(grad8b.payload)?.col?.[0]?.[0] === 21, 'unit 0 keeps the first 8B stop (red)');
+
+const grad86 = planShowWledFire({ hex: GRAD_86, mode: 'direct', magicband: MAGICBAND });
+assert(grad86.match.name === 'mb_pulse', 'D04D83 4896 red/white/blue matches mb_pulse');
+assert(activeSeg(grad86.payload)?.col?.[0]?.[0] === 21, 'unit 0 keeps the first 86 stop (red)');
+
+const sparkle = planShowWledFire({ hex: SPARKLE_8F, mode: 'direct', magicband: MAGICBAND });
+assert(sparkle.match.name === 'mb_twinkle', 'builtin 8F sparkle matches mb_twinkle');
+assert(activeSeg(sparkle.payload)?.col?.[0]?.[0] === 18, '8F keeps yellow centre');
+assert(activeSeg(sparkle.payload)?.col?.[0]?.[1] === 13, '8F keeps pink ring');
+
+const shimmer = planShowWledFire({ hex: SHIMMER_AB, mode: 'direct', magicband: MAGICBAND });
+assert(shimmer.match.name === 'mb_shimmer', 'builtin AB shimmer matches mb_shimmer');
+const abPreview = previewShowCommand(SHIMMER_AB, 'direct', null);
+assert(abPreview.kind === 'leds' && abPreview.leds.length === 5, 'AB preview shows five LEDs');
+assert(abPreview.leds[0] === '#000000', 'AB preview keeps centre off');
+assert(abPreview.leds.slice(1).every((hex) => hex === '#4489FF'), 'AB preview keeps the ring colour');
+
 assert(threw, 'direct mode rejects an unmatched solid instruction');
 
 if (failed) {

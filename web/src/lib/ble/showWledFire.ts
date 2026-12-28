@@ -14,6 +14,7 @@ import {
   buildDirectRuleWledPayload,
   extractFireControls,
 } from './directWledFire';
+import { resolveDirectShowPayload } from './mbBandGroups';
 import { wrapShowPacket } from './mbShowProgram';
 import { DIRECT_SHOW_MAPPING } from './mbDirectShowTable';
 import { fetchMagicBandIds } from '../wled/catalog';
@@ -106,7 +107,10 @@ function mappingForMode(mode, mapping) {
  */
 export function planShowWledFire(input: ShowWledFireInput) {
   const mode = input.mode === 'direct' ? 'direct' : 'rules';
-  const { bytes, wrapped } = normalizeShowFirePayload(input.hex);
+  const { bytes: rawBytes, wrapped } = normalizeShowFirePayload(input.hex);
+  // Direct looks are single-band usermod effects. They exclude 898351 and D04D
+  // because the full mapping has replacement rules the nine-look table does not.
+  const bytes = mode === 'direct' ? resolveDirectShowPayload(rawBytes) : rawBytes;
   const mapping = mappingForMode(mode, input.mapping);
   const matched = findMatchingRule(bytes, mapping.rules || []);
   if (!matched) {

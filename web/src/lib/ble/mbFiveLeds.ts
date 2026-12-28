@@ -1,4 +1,5 @@
 import { disneyPayload, e9ShowProgram, e9ShowRecord, hexToBytes } from './e9Decode';
+import { splitShowInstructions } from './mbInstructions';
 import { wrapShowPacket } from './mbShowProgram';
 import { findBandColorSplit } from './mbBandGroups';
 import { DIRECT_SHOW_MAPPING } from './mbDirectShowTable';
@@ -120,60 +121,34 @@ export function previewMagicBandLook(program: number[], colors?: string[] | null
   }
 
   let leds: string[] = [];
-  let i = 0;
-  while (i < prog.length) {
-    if (prog[i] === 0x0e && prog[i + 1] != null) {
-      leds = prog[i + 1] === 0xfd ? [OFF, OFF, OFF, OFF, OFF] : applyMask(prog[i + 1] & 0xe0, paletteHex(colors, prog[i + 1]));
-      i += 2;
+  for (const ins of splitShowInstructions(prog)) {
+    const b = ins.bytes;
+    if (b[0] === 0x0e && b[1] != null) {
+      leds = b[1] === 0xfd ? [OFF, OFF, OFF, OFF, OFF] : applyMask(b[1] & 0xe0, paletteHex(colors, b[1]));
       continue;
     }
-    if (prog[i] === 0x0f) {
-      const block = readFivePalette(prog, i + 1);
-      if (block) {
-        leds = applyFivePalette(block.bytes, colors);
-        i = block.next;
-        continue;
-      }
-    }
-    if (prog[i] === 0x77 && prog[i + 1] === 0xde && prog[i + 2] === 0x55 && prog[i + 17] != null) {
-      leds = [0, 1, 2, 3, 4].map((n) => rgb7Hex(prog[i + 3 + n * 3], prog[i + 4 + n * 3], prog[i + 5 + n * 3]));
-      i += 18;
+    if (b[0] === 0x0f) {
+      const block = readFivePalette(b, 1);
+      if (block) leds = applyFivePalette(block.bytes, colors);
       continue;
     }
-    if (prog[i] === 0xd2 && prog[i + 1] === 0x55 && prog[i + 4] != null) {
-      const hex = rgb7Hex(prog[i + 2], prog[i + 3], prog[i + 4]);
+    if (b[0] === 0x77 && b[1] === 0xde && b[2] === 0x55 && b[17] != null) {
+      leds = [0, 1, 2, 3, 4].map((n) => rgb7Hex(b[3 + n * 3], b[4 + n * 3], b[5 + n * 3]));
+      continue;
+    }
+    if (b[0] === 0xd2 && b[1] === 0x55 && b[4] != null) {
+      const hex = rgb7Hex(b[2], b[3], b[4]);
       leds = [hex, hex, hex, hex, hex];
-      i += 5;
       continue;
     }
-    if (prog[i] === 0xd5 && prog[i + 1] === 0x55 && prog[i + 7] != null) {
-      leds = [
-        rgb7Hex(prog[i + 2], prog[i + 3], prog[i + 4]),
-        rgb7Hex(prog[i + 5], prog[i + 6], prog[i + 7]),
-      ];
-      i += prog[i + 8] === 0x78 ? 9 : 8;
+    if (b[0] === 0xd5 && b[1] === 0x55 && b[7] != null) {
+      leds = [rgb7Hex(b[2], b[3], b[4]), rgb7Hex(b[5], b[6], b[7])];
       continue;
     }
-    if (prog[i] === 0xd2 && prog[i + 1] === 0x0f) {
-      const block = readFivePalette(prog, i + 2);
-      if (block) {
-        leds = applyFivePalette(block.bytes, colors);
-        i = block.next;
-        continue;
-      }
+    if (b[0] === 0xd2 && b[1] === 0x0f) {
+      const block = readFivePalette(b, 2);
+      if (block) leds = applyFivePalette(block.bytes, colors);
     }
-    if (prog[i] >= 0x48 && prog[i] <= 0x4b && prog[i + 1] != null) {
-      const after = i + ((prog[i] & 2) ? 3 : 2);
-      const block = readFivePalette(prog, after);
-      if (block) {
-        leds = applyFivePalette(block.bytes, colors);
-        i = block.next;
-        continue;
-      }
-      i = after;
-      continue;
-    }
-    i += 1;
   }
   return { kind: 'leds' as const, leds, stops: [] };
 }

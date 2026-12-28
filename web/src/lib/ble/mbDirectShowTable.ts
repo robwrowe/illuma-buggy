@@ -867,10 +867,22 @@ export const DIRECT_SHOW_RULES = [
       "name": "signature",
       "children": [
         {
-          "type": "containsInstruction",
-          "value": "59",
-          "op": "eq",
-          "name": "twinkle"
+          "mode": "some",
+          "name": "twinkle",
+          "children": [
+            {
+              "type": "containsInstruction",
+              "value": "59",
+              "op": "eq",
+              "name": "twinkle 59"
+            },
+            {
+              "type": "containsInstruction",
+              "value": "488F",
+              "op": "eq",
+              "name": "builtin 8F sparkle"
+            }
+          ]
         },
         {
           "type": "containsInstruction",
@@ -1963,6 +1975,12 @@ export const DIRECT_SHOW_RULES = [
               "type": "containsInstruction",
               "value": "5A",
               "op": "eq"
+            },
+            {
+              "type": "containsInstruction",
+              "value": "D13D",
+              "op": "eq",
+              "name": "pulse osc"
             }
           ]
         },

@@ -2,7 +2,7 @@
  * Band-dependent MagicBand+ colour groups.
  * Each band holds a unit number 0-255 (register 03).
  */
-import { disneyPayload, e9ShowProgram, hexToBytes } from './e9Decode';
+import { disneyPayload, e9ShowProgram, e9ShowRecord, hexToBytes } from './e9Decode';
 import { splitShowInstructions } from './mbInstructions';
 import { gradientStopAt, gradientTable } from './mbGradients';
 
@@ -121,6 +121,106 @@ export function findBandColorSplitFromPayload(payload: number[] | string): BandC
   const bytes = typeof payload === 'string' ? disneyPayload(hexToBytes(payload)) : disneyPayload(payload);
   const program = e9ShowProgram(bytes);
   return findBandColorSplit(Array.isArray(program) ? program.map((b) => Number(b) & 0xff) : null);
+}
+
+/**
+ * Collapse `89 83 xx` into the colour this one band would keep.
+ * Test MB / WLED is a single MagicBand, so the other branch and the
+ * condition itself have to come out before the nine-look table can match.
+ */
+export function resolveUnitConditionProgram(program: number[] | null | undefined, unit = 0): number[] | null {
+  const prog = (program || []).map((b) => b & 0xff);
+  if (!prog.length) return null;
+  const instructions = splitShowInstructions(prog);
+  const condAt = instructions.findIndex((ins) => ins.bytes[0] === 0x89 && ins.bytes[1] === 0x83);
+  if (condAt < 0) return null;
+  const threshold = conditionThreshold(instructions[condAt].bytes[2] ?? 0);
+  if (threshold <= 0 || threshold >= 256) return null;
+  let beforeAt = -1;
+  for (let i = condAt - 1; i >= 0; i -= 1) {
+    if (instructions[i].bytes[0] === 0x0e && instructions[i].bytes[1] !== 0xfd) {
+      beforeAt = i;
+      break;
+    }
+  }
+  const afterAt = instructions.findIndex((ins, i) => (
+    i > condAt && ins.bytes[0] === 0x0e && ins.bytes[1] !== 0xfd
+  ));
+  if (beforeAt < 0 || afterAt < 0) return null;
+  const dropColorAt = (unit & 0xff) < threshold ? beforeAt : afterAt;
+  return instructions
+    .filter((_, i) => i !== condAt && i !== dropColorAt)
+    .flatMap((ins) => ins.bytes);
+}
+
+function rewriteE9Program(payloadBytes, nextProgram: number[]) {
+  const bytes = Array.from(payloadBytes || []).map((b) => Number(b) & 0xff);
+  const rec = e9ShowRecord(bytes);
+  if (!rec) return bytes;
+  const bodyLen = 2 + nextProgram.length;
+  if (bodyLen > 0x1f) return bytes;
+  return [
+    ...bytes.slice(0, rec.index),
+    0xe9,
+    bodyLen,
+    bytes[rec.index + 2] ?? 0,
+    bytes[rec.index + 3] ?? 0,
+    ...nextProgram,
+    ...bytes.slice(rec.index + 2 + rec.len),
+  ];
+}
+
+/** Rewrite an E9 payload so direct fire sees one band's colour, not both branches. */
+export function resolveUnitConditionPayload(payloadBytes, unit = 0) {
+  const bytes = Array.from(payloadBytes || []).map((b) => Number(b) & 0xff);
+  const program = e9ShowProgram(bytes);
+  const nextProgram = resolveUnitConditionProgram(program, unit);
+  if (!nextProgram) return bytes;
+  return rewriteE9Program(bytes, nextProgram);
+}
+
+/**
+ * Collapse `D0 4D 83` (gradient position from unit number) into the one
+ * stop this band would show, as a solid `0E` colour.
+ */
+export function resolveGradientPositionProgram(program: number[] | null | undefined, unit = 0): number[] | null {
+  const prog = (program || []).map((b) => b & 0xff);
+  if (!prog.length) return null;
+  const instructions = splitShowInstructions(prog);
+  const gradAt = instructions.findIndex((ins) => ins.bytes[0] === 0xd0 && ins.bytes[1] === 0x0e);
+  const posAt = instructions.findIndex((ins) => (
+    ins.bytes[0] === 0xd0 && ins.bytes[1] === 0x4d && ins.bytes[2] === 0x83
+  ));
+  if (gradAt < 0 || posAt < 0) return null;
+  const tableId = instructions[gradAt].bytes[2] ?? 0;
+  const stop = gradientStopAt(tableId, unit);
+  if (!stop) return null;
+  const color = [0x0e, 0xe0 | (stop.pal & 0x1f)];
+  const out: number[] = [];
+  let inserted = false;
+  instructions.forEach((ins, i) => {
+    if (i === gradAt || i === posAt) return;
+    out.push(...ins.bytes);
+    if (!inserted && ins.bytes[0] === 0x48) {
+      out.push(...color);
+      inserted = true;
+    }
+  });
+  if (!inserted) out.unshift(...color);
+  return out;
+}
+
+export function resolveGradientPositionPayload(payloadBytes, unit = 0) {
+  const bytes = Array.from(payloadBytes || []).map((b) => Number(b) & 0xff);
+  const program = e9ShowProgram(bytes);
+  const nextProgram = resolveGradientPositionProgram(program, unit);
+  if (!nextProgram) return bytes;
+  return rewriteE9Program(bytes, nextProgram);
+}
+
+/** Direct Test MB fire: one band, one colour, then the nine-look table. */
+export function resolveDirectShowPayload(payloadBytes, unit = 0) {
+  return resolveGradientPositionPayload(resolveUnitConditionPayload(payloadBytes, unit), unit);
 }
 
 export function bandGroupForUnit(split: BandColorSplit | null, unit: number): BandColorGroup | null {

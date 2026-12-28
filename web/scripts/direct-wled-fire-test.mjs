@@ -290,6 +290,40 @@ assert(mbSeg?.col?.[0]?.join(',') === '18,4,255', 'mb0 and mb1 pack into the fir
 assert(mbSeg?.col?.[1]?.join(',') === '255,255,255', 'missing MagicBand colors stay 255');
 assert(mbSeg?.o1 === true, 'o1 is posted as a boolean');
 assert(mbSeg?.mb === undefined, 'the internal mb marker is not sent to WLED');
+assert(Array.isArray(mbPayload.magicband?.roles) && mbPayload.magicband.roles.length === 0, 'all-walk map clears roles with []');
+
+const ringMap = {
+  id: 'circle',
+  ledmap: 3,
+  segments: [
+    { id: 'outer', wledSegId: 0, start: 0, stop: 30, mbRole: 'outer', fx: 0, pal: 5, colors: ['#000', '#000', '#000'] },
+    { id: 'inner-a', wledSegId: 1, start: 30, stop: 50, mbRole: 'inner', fx: 0, pal: 5, colors: ['#000', '#000', '#000'] },
+    { id: 'inner-b', wledSegId: 2, start: 50, stop: 70, mbRole: 'inner', fx: 0, pal: 5, colors: ['#000', '#000', '#000'] },
+  ],
+};
+const ringPayload = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'circle',
+    effect: { enabled: true, mbFxOffset: 5, mbPalette: true },
+    extract: [],
+  },
+  segmentMaps: [ringMap],
+  magicband: { firstFx: 223, pal: 255 },
+});
+assert(
+  JSON.stringify(ringPayload.magicband?.roles) === JSON.stringify([
+    { id: 0, role: 'outer' },
+    { id: 1, role: 'inner' },
+    { id: 2, role: 'inner' },
+  ]),
+  'segment map mbRole is posted on magicband.roles',
+);
+
+const maplessMb = buildDirectRuleWledPayload({
+  rule: { effect: { enabled: true, mbFxOffset: 0, mbPalette: true }, extract: [] },
+  magicband: { firstFx: 223, pal: 255 },
+});
+assert(Array.isArray(maplessMb.magicband?.roles) && maplessMb.magicband.roles.length === 0, 'map-less MagicBand look clears roles');
 
 let missingIds = false;
 try {

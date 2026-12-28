@@ -2275,18 +2275,22 @@ export function presetWledForBoard(preset, segmentMaps) {
   return wled;
 }
 
-/** Roles the MagicBand effect reads. Segments left on "all" keep the default walk. */
+/**
+ * Roles the MagicBand effect reads. Segments left on "all" keep the default walk.
+ * Always sets magicband.roles (use [] when every segment walks the band) so WLED
+ * clears stale roles from the previous look — see docs/wled-magicband-led-roles.md.
+ */
 export function attachMbRoles(wled, segmentMap) {
-  if (!wled || !segmentMap) return wled;
+  if (!wled) return wled;
   const roles = [];
-  for (const seg of segmentMap.segments || []) {
+  for (const seg of segmentMap?.segments || []) {
     const role = normalizeMbRole(seg?.mbRole);
     if (role === 'all') continue;
     const id = Number(seg?.wledSegId);
     if (!Number.isFinite(id) || id < 0) continue;
     roles.push({ id, role });
   }
-  if (roles.length) wled.magicband = { ...(wled.magicband || {}), roles };
+  wled.magicband = { ...(wled.magicband || {}), roles };
   return wled;
 }
 
