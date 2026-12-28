@@ -359,12 +359,12 @@ export function WandLabPacketSequence({
         />
       </Group>
       <Text size="xs" c="dimmed">
-        Each packet shows the five MagicBand LEDs.
-        Test MB uses the built-in palette. Rules mapping uses the palette currently loaded in this browser.
+        Each packet shows the MagicBand LEDs it lights, or gradient stops as squares.
+        Duration comes from the packet timing. Test MB uses the built-in palette. Rules mapping uses the palette currently loaded in this browser.
       </Text>
 
       {packets.length > 0 && (
-        <Table.ScrollContainer minWidth={860}>
+        <Table.ScrollContainer minWidth={920}>
           <Table striped highlightOnHover withTableBorder withColumnBorders>
             <Table.Thead>
               <Table.Tr>
@@ -372,7 +372,7 @@ export function WandLabPacketSequence({
                 <Table.Th w={88}>Status</Table.Th>
                 <Table.Th>Hex (payload)</Table.Th>
                 <Table.Th w={56}>Len</Table.Th>
-                <Table.Th w={110}>MagicBand LEDs</Table.Th>
+                <Table.Th w={180}>MagicBand</Table.Th>
                 <Table.Th w={130}>Wait before next (ms)</Table.Th>
                 <Table.Th w={160} />
               </Table.Tr>

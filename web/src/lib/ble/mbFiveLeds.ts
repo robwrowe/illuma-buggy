@@ -1,8 +1,14 @@
-import { disneyPayload, e9ShowProgram, hexToBytes } from './e9Decode';
+import { disneyPayload, e9ShowProgram, e9ShowRecord, hexToBytes } from './e9Decode';
 import { wrapShowPacket } from './mbShowProgram';
-import { bandGroupForUnit, findBandColorSplit } from './mbBandGroups';
+import { findBandColorSplit } from './mbBandGroups';
 import { DIRECT_SHOW_MAPPING } from './mbDirectShowTable';
 import { DEFAULT_MB_WLED_COLORS } from './mbConstants';
+import {
+  customGradientColorsFromProgram,
+  gradientTable,
+  lookupGradientMap,
+} from './mbGradients';
+import { decodeShowTiming } from './mbTlv';
 import type { ShowWledFireMode } from './showWledFire';
 
 const OFF = '#000000';
@@ -43,32 +49,19 @@ function fiveCount(byte: number) {
   return count >= 1 && count <= 5 ? count : 0;
 }
 
-function applyMask(leds: string[], maskBits: number, hex: string) {
+function applyMask(maskBits: number, hex: string) {
   if (maskBits === 0xe0 || maskBits === 0x00 || maskBits === 0xa0) {
     return [hex, hex, hex, hex, hex];
   }
-  const next = [...leds];
-  if (maskBits === 0x20) next[1] = hex;
-  else if (maskBits === 0x40) next[2] = hex;
-  else if (maskBits === 0x60) next[3] = hex;
-  else if (maskBits === 0x80) next[4] = hex;
-  else return [hex, hex, hex, hex, hex];
-  return next;
+  return [hex];
 }
 
-function applyFivePalette(leds: string[], bytes: number[], colors: string[] | null | undefined) {
+function applyFivePalette(bytes: number[], colors: string[] | null | undefined) {
   const count = fiveCount(bytes[0] ?? 0);
-  if (!count) return leds;
-  const next = [...leds];
-  const pals = [];
-  for (let n = 0; n < count; n += 1) pals.push((bytes[n] ?? 0) & 0x1f);
-  while (pals.length < LED_COUNT) pals.push(pals[pals.length - 1] ?? 0x1d);
-  if (count === 2) {
-    const ring = paletteHex(colors, pals[1]);
-    return [paletteHex(colors, pals[0]), ring, ring, ring, ring];
-  }
-  for (let n = 0; n < LED_COUNT; n += 1) next[n] = paletteHex(colors, pals[n]);
-  return next;
+  if (!count) return [];
+  const leds = [];
+  for (let n = 0; n < count; n += 1) leds.push(paletteHex(colors, bytes[n] ?? 0));
+  return leds;
 }
 
 function readFivePalette(prog: number[], i: number) {
@@ -77,29 +70,67 @@ function readFivePalette(prog: number[], i: number) {
   return { count, bytes: prog.slice(i, i + count), next: i + count };
 }
 
-/** Snapshot the five MagicBand LEDs this show program would paint. */
-export function fiveMagicBandLeds(program: number[], colors?: string[] | null, bandUnit = 0) {
-  const prog = (program || []).map((b) => b & 0xff);
+function formatDuration(durationMs: number | null) {
+  if (durationMs == null || !Number.isFinite(durationMs) || durationMs <= 0) return '';
+  const sec = durationMs / 1000;
+  return `${sec >= 10 ? sec.toFixed(1) : sec.toFixed(1)} s`;
+}
+
+function timingFromPayload(bytes: number[]) {
+  const rec = e9ShowRecord(bytes);
+  if (!rec || rec.len < 2) return { durationMs: null, durationLabel: '' };
+  const v0 = bytes[rec.index + 2] ?? 0;
+  const v1 = bytes[rec.index + 3] ?? 0;
+  const durationMs = decodeShowTiming(v0, v1).durationMs;
+  return { durationMs, durationLabel: formatDuration(durationMs) };
+}
+
+function gradientIdFromProgram(prog: number[]) {
+  for (let i = 0; i + 2 < prog.length; i += 1) {
+    if (prog[i] === 0xd0 && prog[i + 1] === 0x0e) return prog[i + 2] & 0xff;
+  }
+  return null;
+}
+
+function gradientStops(prog: number[], colors: string[] | null | undefined, mapping) {
+  const custom = customGradientColorsFromProgram(prog, colors);
+  if (custom?.length) return custom.map((hex) => hex.toUpperCase());
+
   const split = findBandColorSplit(prog);
-  const chosen = bandGroupForUnit(split, bandUnit);
-  if (chosen) {
-    const hex = chosen.hex.toUpperCase();
-    return [hex, hex, hex, hex, hex];
+  if (split?.cause === 'gradient-position' && split.groups.length) {
+    return split.groups.map((g) => g.hex.toUpperCase());
   }
 
-  let leds = [OFF, OFF, OFF, OFF, OFF];
+  const id = gradientIdFromProgram(prog);
+  if (id == null) return null;
+  const mapped = lookupGradientMap(mapping?.gradients, id);
+  if (mapped?.colors?.length) return mapped.colors.map((hex) => hex.toUpperCase());
+  const table = gradientTable(id);
+  if (table?.stops?.length) return table.stops.map((stop) => paletteHex(colors, stop.pal));
+  if (table?.custom) return custom || [];
+  return null;
+}
+
+/** Snapshot the MagicBand LEDs or gradient stops this show program would paint. */
+export function previewMagicBandLook(program: number[], colors?: string[] | null, mapping = null) {
+  const prog = (program || []).map((b) => b & 0xff);
+  const stops = gradientStops(prog, colors, mapping);
+  if (stops) {
+    return { kind: 'gradient' as const, leds: [], stops };
+  }
+
+  let leds: string[] = [];
   let i = 0;
   while (i < prog.length) {
     if (prog[i] === 0x0e && prog[i + 1] != null) {
-      if (prog[i + 1] === 0xfd) leds = [OFF, OFF, OFF, OFF, OFF];
-      else leds = applyMask(leds, prog[i + 1] & 0xe0, paletteHex(colors, prog[i + 1]));
+      leds = prog[i + 1] === 0xfd ? [OFF, OFF, OFF, OFF, OFF] : applyMask(prog[i + 1] & 0xe0, paletteHex(colors, prog[i + 1]));
       i += 2;
       continue;
     }
     if (prog[i] === 0x0f) {
       const block = readFivePalette(prog, i + 1);
       if (block) {
-        leds = applyFivePalette(leds, block.bytes, colors);
+        leds = applyFivePalette(block.bytes, colors);
         i = block.next;
         continue;
       }
@@ -116,16 +147,17 @@ export function fiveMagicBandLeds(program: number[], colors?: string[] | null, b
       continue;
     }
     if (prog[i] === 0xd5 && prog[i + 1] === 0x55 && prog[i + 7] != null) {
-      const centre = rgb7Hex(prog[i + 2], prog[i + 3], prog[i + 4]);
-      const ring = rgb7Hex(prog[i + 5], prog[i + 6], prog[i + 7]);
-      leds = [centre, ring, ring, ring, ring];
+      leds = [
+        rgb7Hex(prog[i + 2], prog[i + 3], prog[i + 4]),
+        rgb7Hex(prog[i + 5], prog[i + 6], prog[i + 7]),
+      ];
       i += prog[i + 8] === 0x78 ? 9 : 8;
       continue;
     }
     if (prog[i] === 0xd2 && prog[i + 1] === 0x0f) {
       const block = readFivePalette(prog, i + 2);
       if (block) {
-        leds = applyFivePalette(leds, block.bytes, colors);
+        leds = applyFivePalette(block.bytes, colors);
         i = block.next;
         continue;
       }
@@ -134,32 +166,16 @@ export function fiveMagicBandLeds(program: number[], colors?: string[] | null, b
       const after = i + ((prog[i] & 2) ? 3 : 2);
       const block = readFivePalette(prog, after);
       if (block) {
-        leds = applyFivePalette(leds, block.bytes, colors);
+        leds = applyFivePalette(block.bytes, colors);
         i = block.next;
         continue;
       }
       i = after;
       continue;
     }
-    if (prog[i] === 0x29 && prog[i + 1] != null) {
-      const pals = [];
-      const end = Math.min(prog.length, i + 2 + (prog[i + 1] & 0x0f));
-      for (let at = i + 2; at + 1 < end; at += 1) {
-        if (prog[at] !== 0x0e && prog[at] !== 0x0f) continue;
-        pals.push(prog[at + 1] & 0x1f);
-        at += 1;
-      }
-      if (pals.length) {
-        const a = paletteHex(colors, pals[0]);
-        const b = paletteHex(colors, pals[1] ?? pals[0]);
-        leds = [a, b, a, b, a];
-      }
-      i = end;
-      continue;
-    }
     i += 1;
   }
-  return leds;
+  return { kind: 'leds' as const, leds, stops: [] };
 }
 
 function mappingColors(mode: ShowWledFireMode, mapping) {
@@ -167,14 +183,20 @@ function mappingColors(mode: ShowWledFireMode, mapping) {
   return mapping?.colors || DEFAULT_MB_WLED_COLORS;
 }
 
-export function previewShowCommand(hex, mode: ShowWledFireMode, mapping, bandUnit = 0) {
+export function previewShowCommand(hex, mode: ShowWledFireMode, mapping, _bandUnit = 0) {
   try {
     const bytes = payloadBytes(hex);
     const program = e9ShowProgram(bytes);
-    if (!program?.length) return { leds: [OFF, OFF, OFF, OFF, OFF] };
-    return { leds: fiveMagicBandLeds(program, mappingColors(mode, mapping), bandUnit) };
+    const timing = timingFromPayload(bytes);
+    if (!program?.length) {
+      return { kind: 'leds' as const, leds: [], stops: [], ...timing };
+    }
+    return {
+      ...previewMagicBandLook(program, mappingColors(mode, mapping), mode === 'direct' ? DIRECT_SHOW_MAPPING : mapping),
+      ...timing,
+    };
   } catch {
-    return { leds: [OFF, OFF, OFF, OFF, OFF] };
+    return { kind: 'leds' as const, leds: [], stops: [], durationMs: null, durationLabel: '' };
   }
 }
 
