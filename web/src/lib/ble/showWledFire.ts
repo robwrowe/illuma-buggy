@@ -5,9 +5,12 @@
 import {
   disneyPayload,
   e9ShowProgram,
+  e9ShowRecord,
   findMatchingRule,
+  findShowInstruction,
   hexToBytes,
   previewExtracts,
+  resolveInstructionOffset,
   resolveOffsetOrAnchor,
 } from './e9Decode';
 import {
@@ -19,7 +22,10 @@ import { applyDualColorRingLayout, dualColorRingFromProgram } from './mbFireLayo
 import { applyReduceAnimation } from './mbFireTuning';
 import { wrapShowPacket } from './mbShowProgram';
 import { DIRECT_SHOW_MAPPING } from './mbDirectShowTable';
-import { fetchMagicBandIds } from '../wled/catalog';
+import {
+  attachMagicBandShowTiming,
+  readSendShowDuration,
+} from './mbShowDuration';
 import { postWledState } from '../wled/capture';
 
 export type ShowWledFireMode = 'rules' | 'direct';
@@ -36,9 +42,12 @@ export interface ShowWledFireInput {
   } | null;
   presets?: unknown[];
   magicband?: { firstFx: number; pal: number } | null;
+  ledCount?: number;
   wledIp?: string;
   unitNumber?: number;
   reduceAnimation?: boolean;
+  /** When omitted, planning defaults to sending duration. Fire reads the persisted flag. */
+  sendShowDuration?: boolean;
 }
 
 function rgbHex(rgb) {
@@ -65,7 +74,9 @@ export function normalizeShowFirePayload(hexOrBytes) {
 
 function extractInstructionPresent(payloadBytes, ex) {
   if (!ex?.instruction) return true;
-  return resolveOffsetOrAnchor(payloadBytes, ex, 0) >= 0;
+  // A short instruction can still be present when this extract's byte is missing.
+  // Keep that extract so its fallback can fill the missing byte.
+  return resolveInstructionOffset(payloadBytes, ex.instruction, 0) >= 0;
 }
 
 /** Drop extracts whose instruction is absent so a fallback cannot overwrite a live value. */
@@ -143,11 +154,32 @@ export function planShowWledFire(input: ShowWledFireInput) {
   });
   const program = e9ShowProgram(bytes);
   const dualRing = program ? dualColorRingFromProgram(program) : null;
-  if (dualRing && (matched.name === 'mb_twinkle' || matched.name === 'mb_shimmer')) {
-    payload = applyDualColorRingLayout(payload, dualRing);
+  if (dualRing && (matched.name === 'mb_twinkle' || matched.name === 'mb_shimmer' || matched.name === 'mb_alternate')) {
+    payload = applyDualColorRingLayout(payload, dualRing, input.ledCount);
+  }
+  // D146 with only mode and period leaves the wave low at 0. A missing extract would otherwise post WLED's default 128.
+  const wave = program ? findShowInstruction(program, 'D146') : null;
+  const alternateFx = input.magicband ? input.magicband.firstFx + 6 : -1;
+  const alternateLook = matched.name === 'mb_alternate'
+    || matched.effect?.mbFxOffset === 6
+    || (payload.seg || []).some((seg) => seg && seg.fx === alternateFx);
+  if (alternateLook && wave && wave.bytes.length < 5) {
+    for (const seg of payload.seg || []) {
+      if (seg && typeof seg === 'object' && seg.fx != null) seg.ix = 0;
+    }
   }
   const reduceAnimation = input.reduceAnimation !== false;
   payload = applyReduceAnimation(payload, reduceAnimation);
+  // Packet frame stays on every show post. plays 0 leaves the look up when duration is omitted.
+  const rec = e9ShowRecord(bytes);
+  if (rec && rec.len >= 2) {
+    const v0 = Number(bytes[rec.index + 2] ?? 0);
+    const v1 = Number(bytes[rec.index + 3] ?? 0);
+    attachMagicBandShowTiming(payload, v0, v1, input.sendShowDuration !== false);
+  }
+  if (program && program.some((b, i) => b === 0x48 && program[i + 1] === 0x95)) {
+    payload.magicband = { ...(payload.magicband || {}), builtin: 0x95 };
+  }
   return {
     mode,
     wrapped,
@@ -168,10 +200,23 @@ export async function fireShowOnWled(input: ShowWledFireInput) {
   const host = String(input.wledIp || '').trim();
   if (!host) throw new Error('Enter a WLED IP');
   let magicband = input.magicband || null;
-  if (!magicband) {
-    magicband = await fetchMagicBandIds(host);
+  let ledCount = input.ledCount;
+  if (!magicband || !ledCount) {
+    const info = await (await fetch(`http://${host}/json/info`)).json();
+    if (!magicband) {
+      const firstFx = Number(info?.magicband?.firstFx);
+      const pal = Number(info?.magicband?.pal);
+      if (Number.isFinite(firstFx) && firstFx >= 0 && Number.isFinite(pal) && pal >= 0) {
+        magicband = { firstFx: Math.round(firstFx), pal: Math.round(pal) };
+      }
+    }
+    const count = Number(info?.leds?.count);
+    if (!ledCount && Number.isFinite(count) && count > 0) ledCount = Math.round(count);
   }
-  const planned = planShowWledFire({ ...input, magicband });
+  const sendShowDuration = input.sendShowDuration !== undefined
+    ? !!input.sendShowDuration
+    : readSendShowDuration();
+  const planned = planShowWledFire({ ...input, magicband, ledCount, sendShowDuration });
   await postWledState(host, planned.payload);
   return planned;
 }

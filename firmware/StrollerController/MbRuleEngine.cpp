@@ -476,6 +476,41 @@ static int e9ShowTimingOffset(const uint8_t* payload, size_t plen) {
   return (int)v1;
 }
 
+/**
+ * On-time for WLED magicband.duration: 30 × frame period × plays + hold.
+ * v1 0 is 100 ms frames, 1 play, no fade, so 3000 ms plus hold.
+ * Delay and fade are posted as their own fields and are not part of this number.
+ */
+static int mbShowOnTimeMs(uint8_t v0, uint8_t v1) {
+  static const int HOLD_MS[4] = { 0, 500, 1000, 2000 };
+  static const int FRAME_MS_LOCAL[4] = { 50, 100, 250, 500 };
+  const int holdMs = HOLD_MS[(v0 >> 6) & 0x03];
+  if (v1 == 0) return 3000 + holdMs;
+  const int frameMs = FRAME_MS_LOCAL[(v1 >> 6) & 0x03];
+  int plays = v1 & 0x0F;
+  if (plays == 0) plays = 1;
+  return 30 * frameMs * plays + holdMs;
+}
+
+/** Always send duration on a MagicBand WLED post that has E9 show timing. */
+static void attachMbShowDuration(JsonObject wled, const uint8_t* payload, size_t plen) {
+  if (wled.isNull() || !payload) return;
+  const int v1Off = e9ShowTimingOffset(payload, plen);
+  if (v1Off < 1) return;
+  const uint8_t v0 = payload[v1Off - 1];
+  const uint8_t v1 = payload[v1Off];
+  JsonObject mb = wled["magicband"].as<JsonObject>();
+  if (mb.isNull()) mb = wled.createNestedObject("magicband");
+  mb["duration"] = mbShowOnTimeMs(v0, v1);
+  mb["fade"] = (v1 == 0) ? 0 : ((v1 >> 4) & 0x03);
+  mb["delay"] = v0 & 0x3F;
+  mb["frame"] = (v1 == 0) ? 1 : ((v1 >> 6) & 0x03);
+  mb["hold"] = (v0 >> 6) & 0x03;
+  int plays = v1 & 0x0F;
+  if (v1 == 0 || plays == 0) plays = 1;
+  mb["plays"] = plays;
+}
+
 static bool instructionPrefixMatch(const uint8_t* prog, size_t take, const char* hex, size_t need) {
   return take >= need && hexBytesMatchAt(prog, take, 0, hex, need);
 }
@@ -1919,7 +1954,9 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         }
         // A missing instruction must not apply its fallback over a value another
         // instruction already wrote. Color bytes stay at the 255 "not given" fill.
-        if (offsetResolved < 0 && nodeInstructionPrefix(ex)) continue;
+        // A present but short instruction still uses this extract's fallback.
+        const char* prefix = nodeInstructionPrefix(ex);
+        if (offsetResolved < 0 && prefix && resolveInstructionOffset(payload, plen, prefix, 0) < 0) continue;
       }
 
       float mapped = (derivedValue >= 0.0f) ? derivedValue : (float)raw;
@@ -2247,6 +2284,24 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
   if ((resolvedFx >= 0 || resolvedPal >= 0) && !segMap.isNull()) {
     attachMbRoles(wled.as<JsonObject>(), segMap);
   }
+  // D146 with only mode and period leaves Alternate's off side at 0. Effect ix 128 is a live source.
+  if (mbFxOffset == 6 && payload && plen > 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    size_t instOff = 0, instLen = 0;
+    if (e9ShowProgram(payload, plen, prog, progLen)
+        && findShowInstruction(prog, progLen, "D146", 2, instOff, instLen)
+        && instLen < 5) {
+      JsonArray segs = wled["seg"].as<JsonArray>();
+      if (!segs.isNull()) {
+        for (JsonObject seg : segs) {
+          if (!seg.isNull()) seg["ix"] = 0;
+        }
+      }
+    }
+  }
+  // Timed show posts always send on-time duration. Stock WLED ignores the field.
+  attachMbShowDuration(wled.as<JsonObject>(), payload, plen);
 
   String wledJson;
   serializeJson(wled, wledJson);

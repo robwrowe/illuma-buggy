@@ -490,7 +490,7 @@ function effectSelectValue(effect, magicband) {
 function nextEffectFromFx(effect, raw, magicband) {
   const id = raw === '' ? -1 : parseInt(String(raw), 10);
   const firstFx = Number(magicband?.firstFx);
-  const offset = Number.isFinite(firstFx) && id >= firstFx && id <= firstFx + 9
+  const offset = Number.isFinite(firstFx) && id >= firstFx && id <= firstFx + 10
     ? id - firstFx
     : -1;
   const next = { ...effect, fx: offset >= 0 ? -1 : id };

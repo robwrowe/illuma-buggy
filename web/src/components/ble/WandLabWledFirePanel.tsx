@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Group, Paper, SegmentedControl, Stack, Text, Textarea, TextInput } from '@mantine/core';
+import { Checkbox, Group, Paper, SegmentedControl, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import { AppButton } from '../shared/styles';
 import { fireShowOnWled, type ShowWledFireMode } from '../../lib/ble/showWledFire';
+import { readSendShowDuration, writeSendShowDuration } from '../../lib/ble/mbShowDuration';
 
 export function WandLabWledFirePanel({
   packetHex = '',
@@ -20,6 +21,7 @@ export function WandLabWledFirePanel({
   const [status, setStatus] = useState('');
   const [statusOk, setStatusOk] = useState(false);
   const [resultJson, setResultJson] = useState('');
+  const [sendShowDuration, setSendShowDuration] = useState(() => readSendShowDuration());
 
   const fireHex = useMemo(() => (hex.trim() || packetHex).trim(), [hex, packetHex]);
 
@@ -36,6 +38,7 @@ export function WandLabWledFirePanel({
         mapping,
         presets,
         wledIp: host,
+        sendShowDuration,
       });
       setStatusOk(true);
       setStatus(`Sent ${planned.match.name} to ${host}.`);
@@ -71,6 +74,7 @@ export function WandLabWledFirePanel({
         <Text size="xs" c="dimmed" lh={1.45}>
           Paste a show instruction or packet, or leave this blank to use the packet built above.
           Test MB uses the built-in MagicBand looks. Rules mapping uses the rules currently loaded in this browser.
+          Send show duration posts the packet on-time so the look ends after that window.
         </Text>
         <Textarea
           label="Instruction or packet hex"
@@ -89,6 +93,15 @@ export function WandLabWledFirePanel({
             onChange={(e) => setWledIp(e.target.value)}
             styles={{ input: { fontFamily: 'monospace' } }}
             w={180}
+          />
+          <Checkbox
+            label="Send show duration"
+            checked={sendShowDuration}
+            onChange={(e) => {
+              const on = e.currentTarget.checked;
+              writeSendShowDuration(on);
+              setSendShowDuration(on);
+            }}
           />
           <AppButton size="compact-sm" variant="primary" loading={sending} onClick={fire}>
             Fire

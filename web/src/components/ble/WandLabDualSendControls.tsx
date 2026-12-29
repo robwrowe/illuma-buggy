@@ -9,6 +9,7 @@ import {
   writeDualSendMode,
   writeReduceAnimation,
 } from '../../lib/ble/wandLabDualSend';
+import { readSendShowDuration, writeSendShowDuration } from '../../lib/ble/mbShowDuration';
 import type { ShowWledFireMode } from '../../lib/ble/showWledFire';
 
 export function WandLabDualSendControls() {
@@ -16,6 +17,7 @@ export function WandLabDualSendControls() {
   const [mode, setMode] = useState<ShowWledFireMode>(() => readDualSendMode());
   const [wledIp, setWledIp] = useState(() => readDualSendWledIp());
   const [reduceAnimation, setReduceAnimation] = useState(() => readReduceAnimation());
+  const [sendShowDuration, setSendShowDuration] = useState(() => readSendShowDuration());
 
   return (
     <Group gap="sm" wrap="wrap" align="flex-end">
@@ -65,10 +67,20 @@ export function WandLabDualSendControls() {
               setReduceAnimation(on);
             }}
           />
+          <Checkbox
+            label="Send show duration"
+            checked={sendShowDuration}
+            onChange={(e) => {
+              const on = e.currentTarget.checked;
+              writeSendShowDuration(on);
+              setSendShowDuration(on);
+            }}
+          />
           <Text size="xs" c="dimmed" maw={420}>
             Packet sends go to the simulator and WLED together.
             Test MB uses the built-in MagicBand looks. Rules mapping uses the rules currently loaded in this browser.
             Reduce animation keeps the matched look but softens motion and brightness on the strip.
+            Send show duration posts the packet on-time so the look ends after that window.
           </Text>
         </>
       )}

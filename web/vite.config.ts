@@ -47,6 +47,7 @@ function wledShowApi(): Plugin {
             presets: body.presets || [],
             wledIp: body.wledIp,
             magicband: body.magicband || null,
+            sendShowDuration: body.sendShowDuration,
           });
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');

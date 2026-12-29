@@ -41,23 +41,28 @@ function mbColPair(centerPal: number, ringPal: number) {
 }
 
 /** Split the strip for inner/outer roles (twinkle/shimmer ring looks). */
-export function applyDualColorRingLayout(payload, dual: DualColorRing) {
+export function applyDualColorRingLayout(payload, dual: DualColorRing, ledCount = STRIP_LED_COUNT) {
   if (!payload || !dual) return payload;
   const active = (payload.seg || []).find((s) => Number(s.stop) > Number(s.start ?? 0));
   if (!active) return payload;
+  const count = Math.max(1, Math.round(Number(ledCount) || STRIP_LED_COUNT));
+  // Five pixels are the band itself: pixel 0 is inner, pixels 1-4 are outer.
+  const innerStart = count === 5 ? 0 : Math.min(count - 1, Math.floor(count * 0.35));
+  const innerStop = count === 5 ? 1 : Math.min(count, Math.max(innerStart + 1, Math.ceil(count * 0.65)));
+  const outerStart = count === 5 ? 1 : 0;
   const base = { ...active };
   const outer = {
     ...base,
     id: 0,
-    start: 0,
-    stop: STRIP_LED_COUNT,
+    start: outerStart,
+    stop: count,
     col: mbColPair(dual.centerPal, dual.ringPal),
   };
   const inner = {
     ...base,
     id: 1,
-    start: Math.floor(STRIP_LED_COUNT * 0.35),
-    stop: Math.ceil(STRIP_LED_COUNT * 0.65),
+    start: innerStart,
+    stop: innerStop,
     col: mbColPair(dual.centerPal, dual.ringPal),
   };
   payload.seg = [outer, inner];

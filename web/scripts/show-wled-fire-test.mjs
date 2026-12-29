@@ -3,14 +3,17 @@
  * Show instruction → WLED payload planner.
  * Usage: npm run test:show-wled  (from web/)
  */
+import { readFileSync } from 'node:fs';
 import { DIRECT_SHOW_MAPPING } from '../src/lib/ble/mbDirectShowTable.ts';
 import {
   normalizeShowFirePayload,
   planShowWledFire,
   ruleWithPresentExtracts,
 } from '../src/lib/ble/showWledFire.ts';
-import { e9ShowProgram, hexToBytes } from '../src/lib/ble/e9Decode.ts';
+import { e9ShowProgram, e9ShowRecord, hexToBytes } from '../src/lib/ble/e9Decode.ts';
 import { previewShowCommand } from '../src/lib/ble/mbFiveLeds.ts';
+import { decodeShowTiming } from '../src/lib/ble/mbShowProgram.ts';
+import { magicBandOnTimeMs } from '../src/lib/ble/mbShowDuration.ts';
 
 let failed = 0;
 
@@ -50,6 +53,11 @@ assert(chaseSeg?.fx === 223, 'chase fx is magicband.firstFx + 0');
 assert(chaseSeg?.pal === 255, 'chase pal is magicband.pal');
 assert(chase.payload.on === true, 'chase payload turns the strip on');
 assert(chase.payload.transition === 0, 'chase payload snaps');
+assert(chase.payload.magicband?.plays === 0, 'wrapped chase still posts plays 0');
+assert(chase.payload.magicband?.duration === 3000, 'default flag posts v1 0 on-time 3000 ms');
+assert(chase.payload.magicband?.fade === 0, 'timed look sends fade');
+assert(chase.payload.magicband?.delay === 0, 'timed look sends delay');
+assert(Number.isInteger(chase.payload.magicband?.duration), 'duration is an integer');
 
 const pulse = planShowWledFire({
   hex: PULSE_D241,
@@ -135,12 +143,38 @@ assert(grad86.match.name === 'mb_pulse', 'D04D83 4896 red/white/blue matches mb_
 assert(activeSeg(grad86.payload)?.col?.[0]?.[0] === 21, 'unit 0 keeps the first 86 stop (red)');
 
 const sparkle = planShowWledFire({ hex: SPARKLE_8F, mode: 'direct', magicband: MAGICBAND });
-assert(sparkle.match.name === 'mb_twinkle', 'builtin 8F sparkle matches mb_twinkle');
-assert((sparkle.payload.seg || []).length === 2, '8F twinkle splits inner/outer segments');
-assert(sparkle.payload.magicband?.roles?.length === 2, '8F twinkle assigns outer+inner roles');
+assert(sparkle.match.name === 'mb_alternate', 'builtin 8F matches mb_alternate');
+assert(activeSeg(sparkle.payload)?.fx === 229, '8F uses the alternate usermod');
+assert(activeSeg(sparkle.payload)?.sx === 1, '8F keeps the D146 period');
+assert(activeSeg(sparkle.payload)?.ix === 0, '8F leaves the off side dark');
+assert(activeSeg(sparkle.payload)?.c3 === 7, '8F keeps the square wave');
+assert((sparkle.payload.seg || []).length === 2, '8F alternate splits inner/outer segments');
+assert(sparkle.payload.magicband?.roles?.length === 2, '8F alternate assigns outer+inner roles');
 assert(sparkle.payload.magicband?.reduceAnimation === true, 'reduce animation defaults on');
 assert(activeSeg(sparkle.payload)?.col?.[0]?.[0] === 18, '8F keeps yellow centre');
 assert(activeSeg(sparkle.payload)?.col?.[0]?.[1] === 13, '8F keeps pink ring');
+const sparkleFive = planShowWledFire({ hex: SPARKLE_8F, mode: 'direct', magicband: MAGICBAND, ledCount: 5 });
+assert(sparkleFive.payload.seg?.[0]?.start === 1 && sparkleFive.payload.seg?.[0]?.stop === 5, '8F on five LEDs keeps the outer ring');
+assert(sparkleFive.payload.seg?.[1]?.start === 0 && sparkleFive.payload.seg?.[1]?.stop === 1, '8F on five LEDs keeps the center pixel');
+const renamedAlternate = {
+  ...DIRECT_SHOW_MAPPING,
+  rules: DIRECT_SHOW_MAPPING.rules.map((rule) => (
+    rule.name === 'mb_alternate' ? { ...rule, name: 'e9-0f/10_crosscut' } : rule
+  )),
+};
+const rulesSparkle = planShowWledFire({
+  hex: SPARKLE_8F,
+  mode: 'rules',
+  mapping: renamedAlternate,
+  magicband: MAGICBAND,
+});
+assert(rulesSparkle.match.name === 'e9-0f/10_crosscut', 'renamed alternate rule still matches 8F');
+assert(activeSeg(rulesSparkle.payload)?.ix === 0, 'short D146 keeps Alternate off-side dark in rules mode');
+const presentShort = ruleWithPresentExtracts(
+  DIRECT_SHOW_MAPPING.rules.find((r) => r.name === 'mb_alternate'),
+  normalizeShowFirePayload(SPARKLE_8F).bytes,
+);
+assert(presentShort.extract.some((ex) => ex.name === 'ix-d146'), 'short D146 keeps the ix extract so fallback 0 can apply');
 
 const gradPreview = previewShowCommand(GRAD_8B, 'direct', null, 0);
 assert(gradPreview.audience?.kind === 'gradient-position', 'gradient packet shows ID-range badge');
@@ -149,7 +183,60 @@ const MIX_INTENSE = 'E100E91400680F404358F44882D0653FD1462AF6307BA1B0';
 const intense = planShowWledFire({ hex: MIX_INTENSE, mode: 'direct', magicband: MAGICBAND, reduceAnimation: false });
 assert(intense.match.name === 'mb_color_mix', '4882 mix matches mb_color_mix');
 const intenseSoft = planShowWledFire({ hex: MIX_INTENSE, mode: 'direct', magicband: MAGICBAND });
-assert(activeSeg(intenseSoft.payload)?.ix != null, 'reduce animation scales ix on strip');
+assert(activeSeg(intense.payload)?.ix === activeSeg(intenseSoft.payload)?.ix, 'reduce animation keeps the packet ix');
+assert(intenseSoft.payload.magicband?.reduceAnimation === true, 'reduce animation flag stays on');
+const dim95 = planShowWledFire({ hex: 'E100E90C00EF0F4F4F5BF0FB14374895', mode: 'direct', magicband: MAGICBAND, reduceAnimation: false });
+assert(dim95.payload.magicband?.builtin === 0x95, '4895 posts builtin 95');
+assert(dim95.payload.magicband?.plays === 0, '4895 still posts plays 0');
+assert(dim95.payload.magicband?.frame === 3, '4895 keeps the 500 ms frame');
+const dim95Timing = decodeShowTiming(0x00, 0xef);
+assert(magicBandOnTimeMs(0x00, 0xef) === 225000, '4895 on-time is 30 × 500 ms × 15 plays');
+assert(dim95Timing.durationMs === 226000, '4895 packet window includes the 1 s fade');
+assert(dim95.payload.magicband?.duration === 225000, '4895 duration is on-time, not the whole packet window');
+assert(dim95.payload.magicband?.duration !== dim95Timing.durationMs, 'duration is not decodeShowTiming durationMs');
+assert(dim95.payload.magicband?.fade === 2, '4895 sends fade 2');
+assert(dim95.payload.magicband?.delay === 0, '4895 sends delay 0');
+
+const dim95Stay = planShowWledFire({
+  hex: 'E100E90C00EF0F4F4F5BF0FB14374895',
+  mode: 'direct',
+  magicband: MAGICBAND,
+  reduceAnimation: false,
+  sendShowDuration: false,
+});
+assert(dim95Stay.payload.magicband?.plays === 0, 'flag off keeps plays 0 so the look stays up');
+assert(dim95Stay.payload.magicband?.duration == null, 'flag off omits duration');
+assert(dim95Stay.payload.magicband?.frame === 3, 'flag off still posts the packet frame');
+
+const delayedBytes = hexToBytes('E100E90C00EF0F4F4F5BF0FB14374895');
+const delayedRec = e9ShowRecord(delayedBytes);
+delayedBytes[delayedRec.index + 2] = 0x05;
+const delayed = planShowWledFire({
+  hex: delayedBytes,
+  mode: 'direct',
+  magicband: MAGICBAND,
+  reduceAnimation: false,
+});
+assert(magicBandOnTimeMs(0x05, 0xef) === 225000, 'v0 delay is not part of on-time');
+assert(decodeShowTiming(0x05, 0xef).durationMs === 226100, 'packet window includes the 100 ms delay and 1 s fade');
+assert(delayed.payload.magicband?.duration === 225000, 'timed look duration excludes delay');
+assert(delayed.payload.magicband?.delay === 5, 'timed look sends delay steps when the look should wait');
+
+const heldBytes = wrappedChase.bytes.slice();
+const heldRec = e9ShowRecord(heldBytes);
+heldBytes[heldRec.index + 2] = 0x40;
+const held = planShowWledFire({ hex: heldBytes, mode: 'direct', magicband: MAGICBAND });
+assert(held.payload.magicband?.duration === 3500, 'v1 0 on-time is 3000 ms plus hold');
+assert(held.payload.magicband?.hold === 1, 'timed look may still send hold');
+
+const chaseStay = planShowWledFire({
+  hex: CHASE_PROGRAM,
+  mode: 'direct',
+  magicband: MAGICBAND,
+  sendShowDuration: false,
+});
+assert(chaseStay.payload.magicband?.plays === 0, 'flag off chase keeps plays 0');
+assert(chaseStay.payload.magicband?.duration == null, 'flag off chase omits duration');
 
 const shimmer = planShowWledFire({ hex: SHIMMER_AB, mode: 'direct', magicband: MAGICBAND });
 assert(shimmer.match.name === 'mb_shimmer', 'builtin AB shimmer matches mb_shimmer');
@@ -159,6 +246,38 @@ assert(abPreview.leds[0] === '#000000', 'AB preview keeps centre off');
 assert(abPreview.leds.slice(1).every((hex) => hex === '#4489FF'), 'AB preview keeps the ring colour');
 
 assert(threw, 'direct mode rejects an unmatched solid instruction');
+
+const RULES_MAPPING = JSON.parse(readFileSync(new URL('../../firmware/StrollerController/embedded_rules.json', import.meta.url), 'utf8'));
+const SOLID_RED = 'E100E905006F0EF5B0';
+const SOLID_FIVE = 'E100E90900050FA7A7B1A7B1B0';
+
+const solidRed = planShowWledFire({
+  hex: SOLID_RED,
+  mode: 'rules',
+  mapping: RULES_MAPPING,
+  magicband: MAGICBAND,
+});
+const solidRedSeg = activeSeg(solidRed.payload);
+assert(solidRed.match.name === 'solid_1_color', 'red solid packet matches solid_1_color');
+assert(solidRedSeg?.fx === 233, 'solid_1_color uses MB Solid');
+assert(solidRedSeg?.pal === 255, 'solid_1_color uses the MagicBand palette');
+assert(solidRedSeg?.col?.[0]?.[0] === 21, 'solid_1_color writes palette 21 into mb0');
+
+const solidFive = planShowWledFire({
+  hex: SOLID_FIVE,
+  mode: 'rules',
+  mapping: RULES_MAPPING,
+  magicband: MAGICBAND,
+});
+const solidFiveSegs = (solidFive.payload.seg || []).filter((s) => Number(s.stop) > Number(s.start ?? 0));
+assert(solidFive.match.name === 'solid_5_color', 'five-color packet matches solid_5_color');
+assert(solidFiveSegs.length === 5, 'solid_5_color posts the five-color map');
+assert(solidFiveSegs.every((s) => s.fx === 233 && s.pal === 255), 'solid_5_color uses MB Solid on every segment');
+assert(solidFiveSegs[0]?.col?.[0]?.[0] === 7, 'solid_5_color writes centre palette 7');
+assert(solidFiveSegs[0]?.col?.[0]?.[1] === 7, 'solid_5_color writes top-right palette 7');
+assert(solidFiveSegs[0]?.col?.[0]?.[2] === 17, 'solid_5_color writes bottom-right palette 17');
+assert(solidFiveSegs[0]?.col?.[1]?.[0] === 7, 'solid_5_color writes bottom-left palette 7');
+assert(solidFiveSegs[0]?.col?.[1]?.[1] === 17, 'solid_5_color writes top-left palette 17');
 
 if (failed) {
   console.error(`\n${failed} failed`);

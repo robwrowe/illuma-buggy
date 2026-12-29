@@ -18,16 +18,16 @@ The band has five LEDs:
 
 A segment role picks what that segment shows.
 
-| Role | Chase and other five-color looks | Ring look |
-|------|----------------------------------|-----------|
-| `all` | Walks the five colors along the segment | Uses the usermod center range |
-| `outer` | Walks the five colors along the segment | Fills with the ring color |
-| `inner` | Walks the five colors along the segment | Fills with the center color |
-| `0` to `4` | Fills the segment with that one band LED | Fills the segment with that one band LED |
+| Role | Chase | Twinkle, Wand, Dot, Gradient, stepped Color Mix | Ring look or MB Solid |
+|------|-------|--------------------------------------------------|-----------|
+| `all` | Walks the five colors along the segment | Each pixel uses band LED `i % 5` | Ring look uses the usermod center range. MB Solid repeats the five colors |
+| `outer` | Walks the five colors along the segment | Uses LED 1 | Fills with the ring color |
+| `inner` | Walks the five colors along the segment | Uses LED 0 | Fills with the center color |
+| `0` to `4` | Fills the segment with that one band LED | Every pixel uses that one band LED | Fills the segment with that one band LED |
 
-A ring look is Heartbeat, Pulse, or Alternate, and Color Mix when Move is off and the offset is at most 5, and the four ring colors match. Chase is never a ring look, so `outer` and `inner` still walk all five chase colors.
+A ring look is Heartbeat, Pulse, or Alternate, and Color Mix when Move is off and the offset is at most 5, and the four ring colors match. MB Solid also fills `inner` with the center color and `outer` with the ring color. Chase is never a ring look, so `outer` and `inner` still walk all five chase colors.
 
-Twinkle, Candle, and Wand give each pixel its own clock. A segment bound to one LED uses that LED's color. Copies of the same LED stay together.
+Twinkle, Candle, Wand, Dot, Gradient, and stepped Color Mix give each pixel its own clock. A segment bound to one LED uses that LED's color. Copies of the same LED stay together. A five-color Twinkle on `outer` and `inner` keeps only LED 1 and LED 0. Rule maps for those looks are in [wled-magicband-rules-handoff.md](./wled-magicband-rules-handoff.md).
 
 `center` means the inner zone, the same as `inner`. It does not mean LED 0. LED 0 is `0` or `band0`.
 

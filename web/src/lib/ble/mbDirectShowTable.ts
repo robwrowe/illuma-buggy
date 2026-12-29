@@ -867,22 +867,10 @@ export const DIRECT_SHOW_RULES = [
       "name": "signature",
       "children": [
         {
-          "mode": "some",
-          "name": "twinkle",
-          "children": [
-            {
-              "type": "containsInstruction",
-              "value": "59",
-              "op": "eq",
-              "name": "twinkle 59"
-            },
-            {
-              "type": "containsInstruction",
-              "value": "488F",
-              "op": "eq",
-              "name": "builtin 8F sparkle"
-            }
-          ]
+          "type": "containsInstruction",
+          "value": "59",
+          "op": "eq",
+          "name": "twinkle"
         },
         {
           "type": "containsInstruction",
@@ -2731,10 +2719,22 @@ export const DIRECT_SHOW_RULES = [
       "name": "signature",
       "children": [
         {
-          "type": "containsInstruction",
-          "value": "488D",
-          "op": "eq",
-          "name": "alternate"
+          "mode": "some",
+          "name": "alternate",
+          "children": [
+            {
+              "type": "containsInstruction",
+              "value": "488D",
+              "op": "eq",
+              "name": "alternate 8D"
+            },
+            {
+              "type": "containsInstruction",
+              "value": "488F",
+              "op": "eq",
+              "name": "builtin 8F inner/outer"
+            }
+          ]
         },
         {
           "type": "containsInstruction",
@@ -2962,6 +2962,42 @@ export const DIRECT_SHOW_RULES = [
         "instruction": "D246"
       },
       {
+        "name": "sx-d146",
+        "source": "payloadBits",
+        "offset": 3,
+        "fallbackValue": 0,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 8,
+        "paletteMap": false,
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "sx"
+          }
+        ],
+        "instruction": "D146"
+      },
+      {
+        "name": "ix-d146",
+        "source": "payloadBits",
+        "offset": 4,
+        "fallbackValue": 0,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 8,
+        "paletteMap": false,
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "ix"
+          }
+        ],
+        "instruction": "D146"
+      },
+      {
         "name": "ix",
         "source": "payloadBits",
         "offset": 4,
@@ -2996,6 +3032,24 @@ export const DIRECT_SHOW_RULES = [
           }
         ],
         "instruction": "D246"
+      },
+      {
+        "name": "c3-d146",
+        "source": "payloadBits",
+        "offset": 2,
+        "fallbackValue": 0,
+        "requireAnchor": false,
+        "bitStart": 0,
+        "bitCount": 5,
+        "paletteMap": false,
+        "targets": [
+          {
+            "kind": "segmentField",
+            "segmentId": "seg2orlnkd",
+            "field": "c3"
+          }
+        ],
+        "instruction": "D146"
       },
       {
         "name": "o2",

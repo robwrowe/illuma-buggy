@@ -311,6 +311,7 @@ assert(mbSeg?.col?.[1]?.join(',') === '255,255,255', 'missing MagicBand colors s
 assert(mbSeg?.o1 === true, 'o1 is posted as a boolean');
 assert(mbSeg?.mb === undefined, 'the internal mb marker is not sent to WLED');
 assert(Array.isArray(mbPayload.magicband?.roles) && mbPayload.magicband.roles.length === 0, 'all-walk map clears roles with []');
+assert(mbPayload.magicband?.duration == null, 'rule fire has no packet on-time, so duration stays omitted');
 
 const ringMap = {
   id: 'circle',
