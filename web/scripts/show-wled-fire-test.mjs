@@ -14,6 +14,7 @@ import { e9ShowProgram, e9ShowRecord, hexToBytes } from '../src/lib/ble/e9Decode
 import { previewShowCommand } from '../src/lib/ble/mbFiveLeds.ts';
 import { decodeShowTiming } from '../src/lib/ble/mbShowProgram.ts';
 import { magicBandOnTimeMs } from '../src/lib/ble/mbShowDuration.ts';
+import { compactMbPayloadForBle, normalizeMbMapping } from '../src/lib/ble/mbMapping.ts';
 
 let failed = 0;
 
@@ -278,6 +279,24 @@ assert(solidFiveSegs[0]?.col?.[0]?.[1] === 7, 'solid_5_color writes top-right pa
 assert(solidFiveSegs[0]?.col?.[0]?.[2] === 17, 'solid_5_color writes bottom-right palette 17');
 assert(solidFiveSegs[0]?.col?.[1]?.[0] === 7, 'solid_5_color writes bottom-left palette 7');
 assert(solidFiveSegs[0]?.col?.[1]?.[1] === 17, 'solid_5_color writes top-left palette 17');
+
+// RGB solid on MB Solid: 7-bit channels doubled, ordinary RGB colors on palette 2.
+const rgbMapping = normalizeMbMapping({
+  ...RULES_MAPPING,
+  rules: RULES_MAPPING.rules.filter((rule) => rule.name === 'solid_rgb_1_color').map((rule) => ({
+    ...rule,
+    effect: { ...rule.effect, pal: 2, mbFxOffset: 10 },
+    colorSources: rule.colorSources.map((src) => ({
+      ...src, channelGroup: { ...src.channelGroup, scale: 'times2' },
+    })),
+  })),
+});
+const rgbSeg = activeSeg(planShowWledFire({
+  hex: 'E100E9070021D255FC6400', mode: 'rules', mapping: rgbMapping, magicband: MAGICBAND,
+}).payload);
+assert(rgbSeg?.fx === 233 && rgbSeg?.pal === 2, 'RGB solid uses MB Solid with an ordinary palette');
+assert(JSON.stringify(rgbSeg?.col?.[0]) === '[248,200,0]', 'times2 survives import and doubles RGB channels');
+assert(compactMbPayloadForBle(rgbMapping).rules[0].colorSources[0].channelGroup.scale === 'times2', 'times2 reaches the board');
 
 if (failed) {
   console.error(`\n${failed} failed`);

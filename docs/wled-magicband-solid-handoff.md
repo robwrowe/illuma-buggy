@@ -95,7 +95,11 @@ These rules use MB Solid:
 - `solid_1_color` through `solid_5_color`
 - `unhandled_op_code_1_color`, `unhandled_op_code_2_color`, `unhandled_op_code_5_color`
 
-`solid_rgb_*`, `e9_blank_leds`, and Starlight stay on RGB or a preset.
+RGB rules can also use MB Solid. Set `mbFxOffset: 10` without `mbPalette` and keep `pal: 2` (`* Color 1`). Each segment then fills with its own first color, whatever its role, and gets the same gamma handling and duration fade as the other MagicBand looks. This covers `solid_rgb_*`, `e9_blank_leds`, and `unhandled_op_code`.
+
+The band doubles each `D2 55` and `D2 58` channel, so those color sources read 7 bits with `scale: "times2"`.
+
+Starlight stays on RGB or a preset.
 
 ## Check
 

@@ -1730,6 +1730,7 @@ function ChannelGroupFields({ channelGroup, onChange }) {
         onChange={(scale) => onChange({ ...cg, scale })}
         options={[
           { value: 'direct8', label: 'direct8 (full-byte RGB)' },
+          { value: 'times2', label: 'times2 (7-bit × 2)' },
           { value: 'bitReplicate6to8', label: 'bitReplicate6to8 (6-bit packed)' },
           { value: 'none', label: 'none (pass-through)' },
         ]}
@@ -2297,7 +2298,9 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
         ? { bitStart: 0, bitCount: 8 }
         : nextScale === 'bitReplicate6to8'
           ? { bitStart: 1, bitCount: 6 }
-          : null;
+          : nextScale === 'times2'
+            ? { bitStart: 0, bitCount: 7 }
+            : null;
     const patchCh = (ch, fallbackOff) => ({
       ...(ch || defaultChannel(fallbackOff)),
       ...(bitDefaults || {}),
@@ -2529,6 +2532,7 @@ function ExtractRowEditor({ extract, segmentOpts, colorSourceOpts = [], onChange
             onChange={setScale}
             options={[
               { value: 'bitReplicate6to8', label: 'bitReplicate6to8 (6-bit packed)' },
+              { value: 'times2', label: 'times2 (7-bit × 2)' },
               { value: 'direct8', label: 'direct8 (full-byte RGB)' },
               { value: 'none', label: 'none (pass-through)' },
             ]}

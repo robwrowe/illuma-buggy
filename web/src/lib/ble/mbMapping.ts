@@ -1283,7 +1283,8 @@ export function normalizeExtractTarget(raw) {
   return createEmptyExtractTarget('maskColor');
 }
 
-const CHANNEL_SCALES = new Set(['bitReplicate6to8', 'direct8', 'none']);
+// times2 doubles the band's 0-127 RGB channels. Dropping it here halves their brightness.
+const CHANNEL_SCALES = new Set(['bitReplicate6to8', 'times2', 'direct8', 'none']);
 
 function normalizeColorBlendSource(raw, fallbackOffset = 0) {
   const d = createEmptyColorBlendSource({ offset: fallbackOffset });
