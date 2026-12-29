@@ -12,14 +12,14 @@ The band has five LEDs: center, top right, bottom right, bottom left, top left.
 
 | Look | Five-pixel strip | Longer strip, role `all` | Bound LED `0` to `4` | Role `outer` or `inner` |
 |------|------------------|--------------------------|----------------------|-------------------------|
-| Chase, MB Solid | Five band LEDs | Repeats the five colors | Fills with that LED | Chase walks five colors. Solid fills ring or center |
+| Chase, Color Mix chase, MB Solid | Five band LEDs | Repeats the five colors | Fills with that LED | Chases walk five colors. Solid fills ring or center |
 | Twinkle, Candle, Wand | Five band LEDs | Each pixel clocks itself and uses band LED `i % 5` | Every pixel uses that one LED | Twinkle and Wand use LED 1 for `outer` and LED 0 for `inner` |
 | Dot, Gradient with offset, stepped Color Mix | Five band LEDs | Each pixel clocks itself and uses band LED `i % 5` | Every pixel uses that LED's step | Every pixel uses LED 1 or LED 0 |
 | Ring Color Mix, Heartbeat, Pulse, Alternate | Center against ring | Center range against the rest | Fills with that LED | Ring or center fill |
 
-A ring Color Mix is Move off and offset at most 5. A larger offset, or Move, is stepped Color Mix.
+A ring Color Mix is Move off and offset at most 5. Move on with an offset at most 5 is a Color Mix chase. A larger offset is stepped Color Mix.
 
-`outer` and `inner` keep all five colors only on Chase. On Twinkle they keep two colors: the ring LED and the center LED.
+`outer` and `inner` keep all five colors only on Chase and a Color Mix chase. On Twinkle they keep two colors: the ring LED and the center LED.
 
 ## Five-color strobe
 
@@ -51,13 +51,13 @@ These maps fight the current WLED roles. Change the map, and retarget that rule'
 |------|------------|----------------------------------|------------|
 | `e9-0d/0e_five-color_strobe_slow` | `circle-animation` | Twinkle `outer`/`inner` keep LED 1 and LED 0 | `five-color` |
 | `e9_gradient_led_chase` | `circle-animation` | Gradient `outer`/`inner` pin every pixel to LED 1 or LED 0 | `all`, or `five-color` if each color should stay on its own pixels |
-| `chase_down_2_color` | `circle-animation` | Color Mix with Move from instruction `30` is stepped. `outer`/`inner` then pin the mix to LED 1 or LED 0 | `all`, or `chase` if the four zones should each walk the band |
 | `e9-11/12_5-zone_sawtooth` | `two-color` | Both segments cover the strip. Stepped Color Mix with `inner`/`outer` keeps LED 0 and LED 1, and the later segment paints over the first | `five-color` when the packet has five colors, otherwise `all` |
 
 Leave these as they are:
 
 | Rule | Map | Why |
 |------|-----|-----|
+| `chase_down_2_color` | `circle-animation` | Color Mix chase (Move on, offset 0). Each zone walks the five LEDs |
 | `cross_fade_2_color`, `cross_saw_2_color` | `inner-outer` | Ring Color Mix. Offset stays at most 5 and Move stays off |
 | `chase_flash_2_color` | `all` | Dot walks `i % 5` and clocks every pixel |
 | `colorloop` | `all` | Gradient offset 0 paints one shared color |
@@ -65,7 +65,7 @@ Leave these as they are:
 | `e9-11/12_color_cycle (imported)` | `five-color` | Each spaced segment is bound to one band LED |
 | `e9-0f/10_crosscut`, `e9-0f/10_pulse_dual` | `inner-outer` | Alternate is a ring look |
 
-`shimmer_2_color`, `flicker_sawtooth_2_color`, and `chase_ping-pong_2_color` are Color Mix. They stay ring looks while the posted offset is at most 5 and Move is off. If a packet turns Move on or raises the offset above 5, use `all` or `five-color` so the stepped mix can walk five LEDs.
+`shimmer_2_color`, `flicker_sawtooth_2_color`, and `chase_ping-pong_2_color` are Color Mix. They stay ring looks while the posted offset is at most 5 and Move is off. If a packet raises the offset above 5, use `all` or `five-color` so the stepped mix can walk five LEDs.
 
 ## Alternate off side
 
