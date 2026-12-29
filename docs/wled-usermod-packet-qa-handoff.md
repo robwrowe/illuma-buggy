@@ -66,6 +66,8 @@ Examples:
 
 **Web:** Direct table maps signature `5B` to `mb_heartbeat`. A program that contains `48 95` also posts `magicband.builtin: 149`.
 
+**Logic board:** A Heartbeat rule (`mbFxOffset: 4`) posts the same `magicband.builtin: 149` for a program that contains `48 95`.
+
 **WLED:** Builtin 149 draws those two shapes instead of the heartbeat window. The fade packet is the one with intensity below 128 and custom 1 at 128 or above. The other packet cuts on for one 500 ms frame and cuts off for the next three frames.
 
 ### Cross-fade colour mix — `4882` + `D0 65`

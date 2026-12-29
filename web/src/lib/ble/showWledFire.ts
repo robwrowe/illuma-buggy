@@ -168,6 +168,14 @@ export function planShowWledFire(input: ShowWledFireInput) {
       if (seg && typeof seg === 'object' && seg.fx != null) seg.ix = 0;
     }
   }
+  // A gradient program without D04E has no per-LED offset. Replace only the unset default 128,
+  // so an offset chosen on the rule still applies.
+  const gradientFx = input.magicband ? input.magicband.firstFx + 7 : -1;
+  if (program && gradientFx >= 0 && !findShowInstruction(program, 'D04E')) {
+    for (const seg of payload.seg || []) {
+      if (seg && typeof seg === 'object' && seg.fx === gradientFx && (seg.ix == null || Number(seg.ix) === 128)) seg.ix = 0;
+    }
+  }
   const reduceAnimation = input.reduceAnimation !== false;
   payload = applyReduceAnimation(payload, reduceAnimation);
   // Packet frame stays on every show post. plays 0 leaves the look up when duration is omitted.

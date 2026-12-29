@@ -2300,8 +2300,35 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
       }
     }
   }
+  // A gradient program without D04E has no per-LED offset. Replace only the unset default 128,
+  // so an offset chosen on the rule still applies.
+  if (mbFxOffset == 7 && payload && plen > 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    size_t instOff = 0, instLen = 0;
+    if (e9ShowProgram(payload, plen, prog, progLen)
+        && !findShowInstruction(prog, progLen, "D04E", 2, instOff, instLen)) {
+      JsonArray segs = wled["seg"].as<JsonArray>();
+      if (!segs.isNull()) {
+        for (JsonObject seg : segs) {
+          if (!seg.isNull() && (seg["ix"] | 128) == 128) seg["ix"] = 0;
+        }
+      }
+    }
+  }
   // Timed show posts always send on-time duration. Stock WLED ignores the field.
   attachMbShowDuration(wled.as<JsonObject>(), payload, plen);
+  // 4895 shares the Heartbeat effect. WLED needs this flag to draw the blink or dim instead.
+  if (mbFxOffset == 4 && payload && plen > 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    size_t instOff = 0, instLen = 0;
+    JsonObject mb = wled["magicband"].as<JsonObject>();
+    if (!mb.isNull() && e9ShowProgram(payload, plen, prog, progLen)
+        && findShowInstruction(prog, progLen, "4895", 2, instOff, instLen)) {
+      mb["builtin"] = 0x95;
+    }
+  }
 
   String wledJson;
   serializeJson(wled, wledJson);

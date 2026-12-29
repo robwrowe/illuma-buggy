@@ -177,6 +177,24 @@ const presentShort = ruleWithPresentExtracts(
 );
 assert(presentShort.extract.some((ex) => ex.name === 'ix-d146'), 'short D146 keeps the ix extract so fallback 0 can apply');
 
+const GRAD_NO_OFFSET = 'E100E91200A329040E160F044897D00EFFD1460625B0';
+const GRAD_OFFSET = 'E100E91000434896D00E97D146063730D04E25B0';
+const gradientRules = (ix) => ({
+  ...DIRECT_SHOW_MAPPING,
+  rules: DIRECT_SHOW_MAPPING.rules.map((rule) => (rule.name === 'mb_gradient' ? {
+    ...rule,
+    name: 'e9_rainbow_cycle',
+    segmentOverrides: Object.fromEntries(Object.entries(rule.segmentOverrides)
+      .map(([id, ov]) => [id, { ...ov, ix }])),
+  } : rule)),
+});
+const gradientIx = (hex, ix) => activeSeg(planShowWledFire({
+  hex, mode: 'rules', mapping: gradientRules(ix), magicband: MAGICBAND,
+}).payload)?.ix;
+assert(gradientIx(GRAD_NO_OFFSET, { mode: 'default' }) === 0, 'gradient without D04E posts offset 0 in rules mode');
+assert(gradientIx(GRAD_NO_OFFSET, { mode: 'custom', value: 20 }) === 20, 'gradient without D04E keeps a chosen offset');
+assert(gradientIx(GRAD_OFFSET, { mode: 'default' }) === 0x25, 'gradient keeps the D04E offset');
+
 const gradPreview = previewShowCommand(GRAD_8B, 'direct', null, 0);
 assert(gradPreview.audience?.kind === 'gradient-position', 'gradient packet shows ID-range badge');
 

@@ -14,7 +14,7 @@ The band has five LEDs: center, top right, bottom right, bottom left, top left.
 |------|------------------|--------------------------|----------------------|-------------------------|
 | Chase, MB Solid | Five band LEDs | Repeats the five colors | Fills with that LED | Chase walks five colors. Solid fills ring or center |
 | Twinkle, Candle, Wand | Five band LEDs | Each pixel clocks itself and uses band LED `i % 5` | Every pixel uses that one LED | Twinkle and Wand use LED 1 for `outer` and LED 0 for `inner` |
-| Dot, Gradient, stepped Color Mix | Five band LEDs | Each pixel clocks itself and uses band LED `i % 5` | Every pixel uses that LED's step | Every pixel uses LED 1 or LED 0 |
+| Dot, Gradient with offset, stepped Color Mix | Five band LEDs | Each pixel clocks itself and uses band LED `i % 5` | Every pixel uses that LED's step | Every pixel uses LED 1 or LED 0 |
 | Ring Color Mix, Heartbeat, Pulse, Alternate | Center against ring | Center range against the rest | Fills with that LED | Ring or center fill |
 
 A ring Color Mix is Move off and offset at most 5. A larger offset, or Move, is stepped Color Mix.
@@ -60,7 +60,7 @@ Leave these as they are:
 |------|-----|-----|
 | `cross_fade_2_color`, `cross_saw_2_color` | `inner-outer` | Ring Color Mix. Offset stays at most 5 and Move stays off |
 | `chase_flash_2_color` | `all` | Dot walks `i % 5` and clocks every pixel |
-| `colorloop` | `all` | Gradient walks `i % 5` |
+| `colorloop` | `all` | Gradient offset 0 paints one shared color |
 | `e9_rainbow_cycle` | `all` | Same Gradient walk. `colorloop` has priority 170 and `e9_rainbow_cycle` has priority 330, so a packet that matches both fires `colorloop` |
 | `e9-11/12_color_cycle (imported)` | `five-color` | Each spaced segment is bound to one band LED |
 | `e9-0f/10_crosscut`, `e9-0f/10_pulse_dual` | `inner-outer` | Alternate is a ring look |
@@ -72,6 +72,12 @@ Leave these as they are:
 `e9-0f/10_crosscut` matches `D1460701`. That instruction has mode and period and no low byte. The extract `ix-d146` reads `D146` offset 4 with fallback 0. The effect default `ix` is 128. WLED treats 128 as a live source, so the off side never reaches black.
 
 Rules-mode fire keeps that extract when `D146` is present but short, and posts `ix: 0` for MagicBand offset 6. The board rule engine does the same only after it is flashed with the current `MbRuleEngine.cpp`. Until that flash, a board fire can still post `ix: 128`.
+
+## Gradient offset
+
+MB Gradient offset 0 is a color loop, and the whole strip shows one shifting color. An offset above 0 gives each pixel its own clock.
+
+`E100E91200A329040E160F044897D00EFFD1460625B0` has no `D04E` offset instruction. When a Gradient rule fires a program without `D04E` and `ix` is still the default 128, Rules-mode fire posts `ix: 0`. Any other `ix` set on the rule is kept. The board rule engine does the same after it is flashed with the current `MbRuleEngine.cpp`.
 
 ## Check
 
