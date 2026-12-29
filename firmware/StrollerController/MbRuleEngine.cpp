@@ -2277,6 +2277,24 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
     return;
   }
 
+  // The MagicBand palette reads palette indexes, so the RGB band colour above cannot reach it.
+  // Write the chosen index after extracts, even when the packet has no 0E to extract from.
+  if (resolvedPal >= 0) {
+    uint8_t bandPal = 0;
+    const uint8_t unitNumber = (uint8_t)(gRulesDoc["unitNumber"] | 0);
+    if (resolveBandGroupPal(rule, payload, plen, unitNumber, bandPal)) {
+      JsonArray segs = wled["seg"].as<JsonArray>();
+      if (!segs.isNull()) {
+        for (JsonObject seg : segs) {
+          if (seg.isNull() || (seg["pal"] | -1) != resolvedPal) continue;
+          seg.remove("mb");  // start over so mb1-mb4 repeat this one colour
+          setSegNumericField(seg, "mb0", (float)bandPal);
+        }
+      }
+      Serial.printf("[Rule] bandGroup mb0=%u\n", (unsigned)bandPal);
+    }
+  }
+
   // Device-global remap — always explicit. Omission left WLED on whatever
   // ledmap was previously active (partial update), not the default.
   wled["ledmap"] = (ledmapId > 0) ? ledmapId : 0;

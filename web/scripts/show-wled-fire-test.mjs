@@ -316,6 +316,40 @@ assert(rgbSeg?.fx === 233 && rgbSeg?.pal === 2, 'RGB solid uses MB Solid with an
 assert(JSON.stringify(rgbSeg?.col?.[0]) === '[248,200,0]', 'times2 survives import and doubles RGB channels');
 assert(compactMbPayloadForBle(rgbMapping).rules[0].colorSources[0].channelGroup.scale === 'times2', 'times2 reaches the board');
 
+// Band colour choice in rules mode, on both MagicBand-palette and RGB rules.
+const bandRule = RULES_MAPPING.rules.find((rule) => rule.name === 'e9_gradient_band_pulse');
+const bandSegId = RULES_MAPPING.segmentMaps.find((m) => m.id === bandRule.segmentMapId).segments[0].id;
+const bandMb0 = (instruction) => ({
+  name: 'mb0-0e', source: 'payloadBits', instruction, offset: 1, fallbackValue: 255,
+  requireAnchor: false, bitStart: 0, bitCount: 5,
+  targets: [{ kind: 'segmentField', segmentId: bandSegId, field: 'mb0' }],
+});
+const bandCol = (hex, patch = {}, unitNumber = 0) => activeSeg(planShowWledFire({
+  hex,
+  mode: 'rules',
+  mapping: {
+    ...RULES_MAPPING,
+    unitNumber,
+    rules: [{
+      ...bandRule,
+      match: { mode: 'all', children: [{ type: 'containsInstruction', value: 'D037', op: 'eq' }] },
+      effect: { enabled: true, fx: -1, pal: -1, sx: 128, ix: 128, mbFxOffset: 5, mbPalette: true },
+      extract: [bandMb0('0E')],
+      ...patch,
+    }],
+  },
+  magicband: MAGICBAND,
+}).payload)?.col?.[0];
+assert(JSON.stringify(bandCol(GRAD_8B)) === '[21,255,255]', 'rules mode writes the unit 0 band colour into mb0');
+assert(bandCol(GRAD_8B, {}, 100)?.[0] === 22, 'rules mode uses the mapping unit number');
+assert(bandCol(GRAD_8B, { bandGroup: { mode: 'fixed', group: 2 } })?.[0] === 18, 'rules mode uses a fixed band group');
+assert([21, 22, 18].includes(bandCol(GRAD_8B, { bandGroup: { mode: 'random' } })?.[0]), 'rules mode picks a random band group');
+assert(bandCol(GRAD_8B, { bandGroup: { mode: 'extract' } })?.[0] === 255, 'extract mode leaves mb0 alone');
+assert(bandCol(UNIT_PULSE_RED_BLUE)?.[0] === 4, 'band colour replaces the extracted 0E index');
+assert(bandCol(CHASE_PROGRAM)?.[0] === 255, 'packets without a band split keep their extracts');
+assert(JSON.stringify(bandCol(GRAD_8B, { effect: bandRule.effect, extract: bandRule.extract })) === '[255,0,0]',
+  'rules mode applies the band colour to RGB extracts');
+
 if (failed) {
   console.error(`\n${failed} failed`);
   process.exit(1);

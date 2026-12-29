@@ -16,8 +16,9 @@ import {
 import {
   buildDirectRuleWledPayload,
   extractFireControls,
+  parseHexColor,
 } from './directWledFire';
-import { resolveDirectShowPayload } from './mbBandGroups';
+import { resolveBandGroup, resolveDirectShowPayload } from './mbBandGroups';
 import { applyDualColorRingLayout, dualColorRingFromProgram } from './mbFireLayout';
 import { applyReduceAnimation } from './mbFireTuning';
 import { wrapShowPacket } from './mbShowProgram';
@@ -39,6 +40,7 @@ export interface ShowWledFireInput {
     colors?: string[];
     timingModels?: unknown[];
     gradients?: unknown;
+    unitNumber?: number;
   } | null;
   presets?: unknown[];
   magicband?: { firstFx: number; pal: number } | null;
@@ -145,6 +147,18 @@ export function planShowWledFire(input: ShowWledFireInput) {
     timingModels: mapping.timingModels || [],
     gradients: mapping.gradients || null,
   });
+  // Rules mode keeps the full packet, so apply the rule's band colour choice like the board does.
+  const mappedUnit = Number(input.unitNumber ?? mapping.unitNumber);
+  const band = mode === 'rules'
+    ? resolveBandGroup(bytes, rule.bandGroup, Number.isFinite(mappedUnit) ? mappedUnit & 0xff : 0)
+    : null;
+  const mbPalette = !!rule.effect?.mbPalette;
+  if (band && !mbPalette) {
+    const rgb = parseHexColor(mapping.colors?.[band.pal]) || parseHexColor(band.hex);
+    extracts.forEach((row, index) => {
+      if (row && !rule.extract[index]?.gradientMap) row.rgb = rgb;
+    });
+  }
   let payload = buildDirectRuleWledPayload({
     rule,
     segmentMaps,
@@ -152,6 +166,14 @@ export function planShowWledFire(input: ShowWledFireInput) {
     choices: choicesFromPreview(rule, extracts),
     magicband: input.magicband || null,
   });
+  // The MagicBand palette reads palette indexes. Write mb0 even when the packet has no 0E.
+  if (band && mbPalette) {
+    for (const seg of payload.seg || []) {
+      if (seg && Number(seg.stop) > Number(seg.start ?? 0) && seg.pal === Math.round(Number(input.magicband?.pal))) {
+        seg.col = [[band.pal, 255, 255], [255, 255, 255], [255, 255, 255]];
+      }
+    }
+  }
   const program = e9ShowProgram(bytes);
   const dualRing = program ? dualColorRingFromProgram(program) : null;
   if (dualRing && (matched.name === 'mb_twinkle' || matched.name === 'mb_shimmer' || matched.name === 'mb_alternate')) {

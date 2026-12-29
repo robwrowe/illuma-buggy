@@ -134,6 +134,8 @@ Band-dependent packets (`89 83 xx` or `D0 4D 83`) may set `rule.bandGroup`:
 
 `extract` / omitted keeps the packet colour extract. Mapping-level `unitNumber` (0–255) is the configured unit used by `"mode": "unit"`.
 
+The chosen colour replaces RGB extract colours. On a rule with `effect.mbPalette`, its palette index is written to `mb0` of every segment and `mb1`–`mb4` are cleared, even when the packet has no `0E` instruction.
+
 A packet extract may set `"gradientMap": true` with `bitCount` 8. The raw byte is a gradient id. Mapping-level `gradients` is keyed by decimal id (`"128"` for `0x80`, plus custom `127`, `254`, and `255`). Each entry stores a WLED palette index (`pal`, or `-1` to leave the palette) and up to three hex `colors`. On apply, a mapped id writes that palette and those colours onto the extract targets. An unmapped id leaves the segment look unchanged.
 
 ---

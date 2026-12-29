@@ -285,6 +285,18 @@ export function resolveBandGroupUnit(
   return null;
 }
 
+/** Colour group a rule's `bandGroup` picks for this payload, or null when unused. */
+export function resolveBandGroup(
+  payload,
+  bandGroup: { mode?: string; group?: number } | null | undefined,
+  unitNumber: number,
+): BandColorGroup | null {
+  if (!bandGroup?.mode || bandGroup.mode === 'extract') return null;
+  const split = findBandColorSplitFromPayload(payload);
+  const unit = resolveBandGroupUnit(bandGroup.mode, Number(bandGroup.group) || 0, unitNumber, split);
+  return unit == null ? null : bandGroupForUnit(split, unit);
+}
+
 export function gradientColorForUnit(tableId: number, unit: number) {
   return gradientStopAt(tableId, unit);
 }

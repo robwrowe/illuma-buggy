@@ -120,7 +120,15 @@ static uint8_t conditionThreshold(uint8_t v) {
   return v < 0x80 ? (uint8_t)(v * 2) : v;
 }
 
-static bool colorForUnit(const uint8_t* prog, size_t progLen, uint8_t unit, uint8_t& pal) {
+static bool isKnownGradient(uint8_t tableId) {
+  for (const GradTable& t : kGradients) {
+    if (t.id == tableId) return true;
+  }
+  return false;
+}
+
+static bool colorForUnit(const uint8_t* prog, size_t progLen, uint8_t unit, uint8_t& pal,
+                         bool knownOnly) {
   uint8_t last0e = 0xff;
   bool have0e = false;
   uint8_t gradTable = 0xff;
@@ -159,6 +167,7 @@ static bool colorForUnit(const uint8_t* prog, size_t progLen, uint8_t unit, uint
     i += (size_t)n;
   }
   if (posFromUnit && gradTable != 0xff) {
+    if (knownOnly && !isKnownGradient(gradTable)) return false;
     pal = gradientPal(gradTable, unit);
     return true;
   }
@@ -200,8 +209,8 @@ static uint8_t unitForGroup(const uint8_t* prog, size_t progLen, uint8_t groupIn
   return 0;
 }
 
-bool resolveBandGroupRgb(const JsonObject& rule, const uint8_t* payload, size_t plen,
-                         uint8_t unitNumber, uint8_t& r, uint8_t& g, uint8_t& b) {
+static bool resolveBandPal(const JsonObject& rule, const uint8_t* payload, size_t plen,
+                           uint8_t unitNumber, bool knownOnly, uint8_t& pal) {
   JsonObject band = rule["bandGroup"].as<JsonObject>();
   const char* mode = band.isNull() ? "extract" : (band["mode"] | "extract");
   if (!mode[0] || strcmp(mode, "extract") == 0) return false;
@@ -219,8 +228,18 @@ bool resolveBandGroupRgb(const JsonObject& rule, const uint8_t* payload, size_t 
     return false;
   }
 
+  return colorForUnit(prog, progLen, unit, pal, knownOnly);
+}
+
+bool resolveBandGroupPal(const JsonObject& rule, const uint8_t* payload, size_t plen,
+                         uint8_t unitNumber, uint8_t& pal) {
+  return resolveBandPal(rule, payload, plen, unitNumber, true, pal);
+}
+
+bool resolveBandGroupRgb(const JsonObject& rule, const uint8_t* payload, size_t plen,
+                         uint8_t unitNumber, uint8_t& r, uint8_t& g, uint8_t& b) {
   uint8_t pal = 0;
-  if (!colorForUnit(prog, progLen, unit, pal)) return false;
+  if (!resolveBandPal(rule, payload, plen, unitNumber, false, pal)) return false;
   paletteToRGBDirect(pal, r, g, b);
   return true;
 }
