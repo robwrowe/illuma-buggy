@@ -4,10 +4,16 @@
  * Usage: npm run test:seg-flip  (from web/)
  */
 import {
+  applyRuleEffectLookToAll,
   applySegmentOverrideToAll,
   compactSegmentOverrides,
+  globalLookUsesRuleEffect,
+  normalizeMbRule,
   normalizeSegmentOverrides,
+  resolveRuleSegmentSourceMode,
+  segmentOverridesAreUniform,
 } from '../src/lib/ble/mbMapping.ts';
+import { buildDirectRuleWledPayload } from '../src/lib/ble/directWledFire.ts';
 import { buildRecalledSegment } from '../src/lib/wled/capture.ts';
 
 let failed = 0;
@@ -96,6 +102,78 @@ assert(forcedOn.mi === true, 'custom mi true forces mirror on');
 
 const inherited = buildRecalledSegment(seg, { on: true }, always, memory, 0, {}, [], false);
 assert(inherited.rev === true && inherited.mi === false, 'no override inherits both map flags');
+
+assert(segmentOverridesAreUniform({}), 'empty overrides are uniform');
+assert(
+  segmentOverridesAreUniform({
+    a: { fx: { mode: 'default' }, rev: { mode: 'custom', value: true } },
+    b: { fx: { mode: 'default' }, rev: { mode: 'custom', value: false } },
+  }),
+  'matching looks stay uniform when rev differs',
+);
+assert(
+  !segmentOverridesAreUniform({
+    a: { ix: { mode: 'custom', value: 10 } },
+    b: { ix: { mode: 'custom', value: 40 } },
+  }),
+  'different intensity is not uniform',
+);
+assert(resolveRuleSegmentSourceMode(undefined, {}) === 'global', 'legacy missing mode with empty overrides is global');
+assert(
+  resolveRuleSegmentSourceMode(undefined, {
+    a: { sx: { mode: 'custom', value: 1 } },
+    b: { sx: { mode: 'custom', value: 2 } },
+  }) === 'perSegment',
+  'legacy missing mode with differing looks stays per-segment',
+);
+assert(resolveRuleSegmentSourceMode('perSegment', {}) === 'perSegment', 'explicit per-segment is kept');
+
+const lookSegs = [{ id: 'a' }, { id: 'b' }];
+const bound = applyRuleEffectLookToAll(lookSegs, {
+  a: { fx: { mode: 'custom', value: 3 }, rev: { mode: 'custom', value: true } },
+  b: { rev: { mode: 'custom', value: false } },
+});
+assert(bound.a.fx.mode === 'default' && bound.b.fx.mode === 'default', 'rule effect look binds fx on every segment');
+assert(bound.a.rev.value === true && bound.b.rev.value === false, 'rule effect look keeps per-segment rev');
+assert(globalLookUsesRuleEffect(lookSegs, bound), 'template reports rule-effect look');
+
+const inferred = normalizeMbRule({
+  name: 'legacy',
+  segmentOverrides: {
+    a: { fx: { mode: 'stored' } },
+    b: { fx: { mode: 'stored' } },
+  },
+});
+assert(inferred.segmentSourceMode === 'global', 'normalizeMbRule opens uniform legacy rules as global');
+
+const payloadMap = {
+  id: 'map1',
+  segments: [
+    { id: 'a', wledSegId: 1, start: 0, stop: 10 },
+    { id: 'b', wledSegId: 2, start: 10, stop: 20 },
+  ],
+};
+const before = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'map1',
+    effect: { enabled: true, fx: 12, pal: 4, sx: 20, ix: 30 },
+    segmentOverrides: {
+      a: { fx: { mode: 'default' }, sx: { mode: 'default' } },
+      b: { fx: { mode: 'default' }, sx: { mode: 'default' } },
+    },
+  },
+  segmentMaps: [payloadMap],
+});
+const after = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'map1',
+    effect: { enabled: true, fx: 12, pal: 4, sx: 20, ix: 30 },
+    segmentSourceMode: 'global',
+    segmentOverrides: applyRuleEffectLookToAll(payloadMap.segments, {}),
+  },
+  segmentMaps: [payloadMap],
+});
+assert(JSON.stringify(before.seg) === JSON.stringify(after.seg), 'global rule-effect look payload matches per-segment defaults');
 
 if (failed) {
   console.error(`\n${failed} failed`);

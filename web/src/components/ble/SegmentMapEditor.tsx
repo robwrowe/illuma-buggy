@@ -16,7 +16,7 @@ import { SearchableSelect } from '../shared/SearchableSelect';
 import { SectionHead } from '../shared/SectionHead';
 import { AppButton, AppCard } from '../shared/styles';
 import { CopyPasteButtons, RULE_CLIP, RuleClipProvider, useRuleClip } from './ruleClipboard';
-import { MB_SEGMENT_META, BLEND_MODE_SELECT_OPTS } from '../../lib/ble/mbConstants';
+import { MB_SEGMENT_META, MB_ROLE_OPTS, BLEND_MODE_SELECT_OPTS } from '../../lib/ble/mbConstants';
 import {
   createEmptySegment,
   createEmptySegmentMap,
@@ -302,6 +302,15 @@ function SegmentRowEditor({
               />
             </Field>
           </SimpleGrid>
+
+          <Field label="MagicBand role">
+            <SearchableSelect
+              value={seg.mbRole || 'all'}
+              onChange={(mbRole) => set({ mbRole })}
+              options={MB_ROLE_OPTS}
+              allowEmpty={false}
+            />
+          </Field>
 
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mb="xs">
             <Field label="Effect">

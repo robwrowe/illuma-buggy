@@ -8,7 +8,10 @@ app/.bundle-out/
 app/.bundle-out*/
 
 
-firmware/**/*.bin      # compiled artifacts
+# compiled artifacts
+firmware/**/*.bin
+# Arduino CLI / IDE compile output
+firmware/**/build/
 
 .env
 .env.local

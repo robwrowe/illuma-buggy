@@ -22,6 +22,7 @@ import {
   findBandColorSplit,
 } from '../../lib/ble/mbBandGroups';
 import { WandLabShowEffectFields } from './WandLabShowEffectFields';
+import { WandLabWledFirePanel } from './WandLabWledFirePanel';
 import {
   CC_MODES,
   DEFAULT_SHOW_INPUT,
@@ -729,6 +730,12 @@ export function WandLabShowBuilderTab({
           </Text>
         ))}
       </Stack>
+
+      <WandLabWledFirePanel
+        packetHex={fullHex}
+        mapping={data.mbMapping}
+        presets={data.presets}
+      />
 
       <Group gap="xs" wrap="wrap">
         <Button variant="default" onClick={() => onLoadBytes(payload, `show:${showType}`)} style={{ flex: '1 1 140px' }}>

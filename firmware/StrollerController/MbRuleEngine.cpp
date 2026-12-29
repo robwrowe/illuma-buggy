@@ -292,6 +292,35 @@ static bool ruleRequiredAnchorsOk(const JsonObject& rule, const uint8_t* payload
   return true;
 }
 
+// Cached MagicBand ids from GET /json/info. Rules store an effect offset and a
+// palette flag; the numeric fx/pal are filled in at apply time.
+static int gMbFirstFx = -1;
+static int gMbPal = -1;
+static unsigned long gMbIdsFetchedMs = 0;
+
+static bool refreshMagicBandIds() {
+  const unsigned long now = millis();
+  if (gMbFirstFx >= 0 && gMbPal >= 0 && (now - gMbIdsFetchedMs) < 60000UL) return true;
+  String body = getFromWLED("/json/info", 800);
+  if (body.length() == 0) return gMbFirstFx >= 0 && gMbPal >= 0;
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument info;
+#else
+  DynamicJsonDocument info(12288);
+#endif
+  if (deserializeJson(info, body)) return gMbFirstFx >= 0 && gMbPal >= 0;
+  JsonObject mb = info["magicband"].as<JsonObject>();
+  if (mb.isNull()) return false;
+  int firstFx = mb["firstFx"] | -1;
+  int pal = mb["pal"] | -1;
+  if (firstFx < 0 || pal < 0) return false;
+  gMbFirstFx = firstFx;
+  gMbPal = pal;
+  gMbIdsFetchedMs = now;
+  Serial.printf("[Rule] magicband.firstFx=%d magicband.pal=%d\n", gMbFirstFx, gMbPal);
+  return true;
+}
+
 static uint32_t fallbackValueOrZero(const JsonObject& node) {
   if (node.isNull()) return 0;
   JsonVariant v = node["fallbackValue"];
@@ -445,6 +474,41 @@ static int e9ShowTimingOffset(const uint8_t* payload, size_t plen) {
   const size_t v1 = rec + 3;
   if (v1 >= plen) return -1;
   return (int)v1;
+}
+
+/**
+ * On-time for WLED magicband.duration: 30 × frame period × plays + hold.
+ * v1 0 is 100 ms frames, 1 play, no fade, so 3000 ms plus hold.
+ * Delay and fade are posted as their own fields and are not part of this number.
+ */
+static int mbShowOnTimeMs(uint8_t v0, uint8_t v1) {
+  static const int HOLD_MS[4] = { 0, 500, 1000, 2000 };
+  static const int FRAME_MS_LOCAL[4] = { 50, 100, 250, 500 };
+  const int holdMs = HOLD_MS[(v0 >> 6) & 0x03];
+  if (v1 == 0) return 3000 + holdMs;
+  const int frameMs = FRAME_MS_LOCAL[(v1 >> 6) & 0x03];
+  int plays = v1 & 0x0F;
+  if (plays == 0) plays = 1;
+  return 30 * frameMs * plays + holdMs;
+}
+
+/** Always send duration on a MagicBand WLED post that has E9 show timing. */
+static void attachMbShowDuration(JsonObject wled, const uint8_t* payload, size_t plen) {
+  if (wled.isNull() || !payload) return;
+  const int v1Off = e9ShowTimingOffset(payload, plen);
+  if (v1Off < 1) return;
+  const uint8_t v0 = payload[v1Off - 1];
+  const uint8_t v1 = payload[v1Off];
+  JsonObject mb = wled["magicband"].as<JsonObject>();
+  if (mb.isNull()) mb = wled.createNestedObject("magicband");
+  mb["duration"] = mbShowOnTimeMs(v0, v1);
+  mb["fade"] = (v1 == 0) ? 0 : ((v1 >> 4) & 0x03);
+  mb["delay"] = v0 & 0x3F;
+  mb["frame"] = (v1 == 0) ? 1 : ((v1 >> 6) & 0x03);
+  mb["hold"] = (v0 >> 6) & 0x03;
+  int plays = v1 & 0x0F;
+  if (v1 == 0 || plays == 0) plays = 1;
+  mb["plays"] = plays;
 }
 
 static bool instructionPrefixMatch(const uint8_t* prog, size_t take, const char* hex, size_t need) {
@@ -734,7 +798,7 @@ int findMatchingRule(const uint8_t* payload, size_t plen, const JsonArray& rules
   if (!payload || plen == 0 || rules.isNull()) return -1;
 
   // Collect enabled rule indices sorted by priority (lower first), then array order.
-  const int MAX_RULES = 64;
+  const int MAX_RULES = 96;
   int idxs[MAX_RULES];
   int prios[MAX_RULES];
   int n = 0;
@@ -1670,6 +1734,18 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
                     && (ruleEffect["enabled"] | false);
   // Default-mode overrides may still reference rule.effect even when a preset is set.
   bool ruleEffectEnabled = !ruleEffect.isNull() && (ruleEffect["enabled"] | false);
+  const int mbFxOffset = ruleEffect.isNull() ? -1 : (ruleEffect["mbFxOffset"] | -1);
+  const bool mbPalette = !ruleEffect.isNull() && (ruleEffect["mbPalette"] | false);
+  int resolvedFx = -1;
+  int resolvedPal = -1;
+  if (mbFxOffset >= 0 || mbPalette) {
+    if (!refreshMagicBandIds()) {
+      Serial.println("[Rule] MagicBand ids unavailable from /json/info — abort apply");
+      return;
+    }
+    if (mbFxOffset >= 0) resolvedFx = gMbFirstFx + mbFxOffset;
+    if (mbPalette) resolvedPal = gMbPal;
+  }
   JsonObject segmentOverrides = rule["segmentOverrides"].as<JsonObject>();
 
   // startTransition — WLED v16 blending style (`bs`) + duration
@@ -1758,6 +1834,21 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
       seg0["fx"] = 0;
     }
     haveWled = true;
+  }
+
+  // Runtime MagicBand ids win over the map, the preset borrow, and stored fx/pal.
+  if (resolvedFx >= 0 || resolvedPal >= 0) {
+    JsonArray segs = wled["seg"].as<JsonArray>();
+    if (!segs.isNull()) {
+      for (JsonObject seg : segs) {
+        if (resolvedFx >= 0) seg["fx"] = resolvedFx;
+        if (resolvedPal >= 0) {
+          seg["pal"] = resolvedPal;
+          // Start from "not given" so a leftover #000000 cannot read as palette 0.
+          setSegNumericField(seg, "mb0", 255);
+        }
+      }
+    }
   }
 
   // Timing-model speed buckets / strobe seed before extracts so packet extracts win
@@ -1861,6 +1952,11 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         } else {
           raw = extractBits(payload, plen, (uint8_t)offsetResolved, bitStart, bitCount);
         }
+        // A missing instruction must not apply its fallback over a value another
+        // instruction already wrote. Color bytes stay at the 255 "not given" fill.
+        // A present but short instruction still uses this extract's fallback.
+        const char* prefix = nodeInstructionPrefix(ex);
+        if (offsetResolved < 0 && prefix && resolveInstructionOffset(payload, plen, prefix, 0) < 0) continue;
       }
 
       float mapped = (derivedValue >= 0.0f) ? derivedValue : (float)raw;
@@ -2057,8 +2153,10 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         if (!segObj.containsKey("pal")) segObj["pal"] = WLED_PAL_COLORS_ONLY;
       };
 
-      auto applyMaskColor = [&](const char* mask) {
+      auto applyMaskColor = [&](const char* mask, int slot) {
         if (!mask || !mask[0]) mask = "all";
+        if (slot < 0) slot = 0;
+        if (slot > 2) slot = 2;
         if (!segMap.isNull()) {
           JsonArray defs = segMap["segments"].as<JsonArray>();
           if (!defs.isNull()) {
@@ -2069,7 +2167,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
               if (strcmp(assign, "ignore") == 0) continue;
               if (strcmp(assign, mask) != 0) continue;
               JsonObject segObj = ensureWledSegByLocalId(wled.as<JsonObject>(), def);
-              paintExtractColor(segObj, 0);
+              paintExtractColor(segObj, slot);
             }
           }
           return;
@@ -2093,12 +2191,12 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
             segObj["fx"] = 0;
             segObj["on"] = true;
           }
-          paintExtractColor(segObj, 0);
+          paintExtractColor(segObj, slot);
         }
       };
 
       // Verbose editor: {kind,segmentId,colorSlot,...}
-      // Compact wire:   segmentColor → {s|ss,c?} (kind omitted); maskColor → {k,m}
+      // Compact wire:   segmentColor → {s|ss,c?} (kind omitted); maskColor → {k,m,c?}
       auto dispatchTarget = [&](JsonObject tgt) {
         const char* kind = tgt["kind"] | "";
         if (!kind[0] && tgt.containsKey("k")) kind = tgt["k"] | "";
@@ -2134,7 +2232,8 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
         }
         if (strcmp(kind, "maskColor") == 0) {
           const char* mask = tgt.containsKey("m") ? (tgt["m"] | "all") : (tgt["mask"] | "all");
-          applyMaskColor(mask);
+          int slot = tgt.containsKey("c") ? (tgt["c"] | 0) : (tgt["colorSlot"] | 0);
+          applyMaskColor(mask, slot);
           return;
         }
         if (strcmp(kind, "segmentField") == 0) {
@@ -2147,7 +2246,7 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
           return;
         }
         if (strcmp(kind, "color") == 0) {
-          applyMaskColor(tgt["segment"] | "all");
+          applyMaskColor(tgt["segment"] | "all", 0);
           return;
         }
         if (strcmp(kind, "wledField") == 0) {
@@ -2178,9 +2277,76 @@ void applyMatchedRule(const JsonObject& rule, const uint8_t* payload, size_t ple
     return;
   }
 
+  // The MagicBand palette reads palette indexes, so the RGB band colour above cannot reach it.
+  // Write the chosen index after extracts, even when the packet has no 0E to extract from.
+  if (resolvedPal >= 0) {
+    uint8_t bandPal = 0;
+    const uint8_t unitNumber = (uint8_t)(gRulesDoc["unitNumber"] | 0);
+    if (resolveBandGroupPal(rule, payload, plen, unitNumber, bandPal)) {
+      JsonArray segs = wled["seg"].as<JsonArray>();
+      if (!segs.isNull()) {
+        for (JsonObject seg : segs) {
+          if (seg.isNull() || (seg["pal"] | -1) != resolvedPal) continue;
+          seg.remove("mb");  // start over so mb1-mb4 repeat this one colour
+          setSegNumericField(seg, "mb0", (float)bandPal);
+        }
+      }
+      Serial.printf("[Rule] bandGroup mb0=%u\n", (unsigned)bandPal);
+    }
+  }
+
   // Device-global remap — always explicit. Omission left WLED on whatever
   // ledmap was previously active (partial update), not the default.
   wled["ledmap"] = (ledmapId > 0) ? ledmapId : 0;
+  // A MagicBand look carries the map roles. A later look with segments and no roles clears them.
+  if ((resolvedFx >= 0 || resolvedPal >= 0) && !segMap.isNull()) {
+    attachMbRoles(wled.as<JsonObject>(), segMap);
+  }
+  // D146 with only mode and period leaves Alternate's off side at 0. Effect ix 128 is a live source.
+  if (mbFxOffset == 6 && payload && plen > 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    size_t instOff = 0, instLen = 0;
+    if (e9ShowProgram(payload, plen, prog, progLen)
+        && findShowInstruction(prog, progLen, "D146", 2, instOff, instLen)
+        && instLen < 5) {
+      JsonArray segs = wled["seg"].as<JsonArray>();
+      if (!segs.isNull()) {
+        for (JsonObject seg : segs) {
+          if (!seg.isNull()) seg["ix"] = 0;
+        }
+      }
+    }
+  }
+  // A gradient program without D04E has no per-LED offset. Replace only the unset default 128,
+  // so an offset chosen on the rule still applies.
+  if (mbFxOffset == 7 && payload && plen > 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    size_t instOff = 0, instLen = 0;
+    if (e9ShowProgram(payload, plen, prog, progLen)
+        && !findShowInstruction(prog, progLen, "D04E", 2, instOff, instLen)) {
+      JsonArray segs = wled["seg"].as<JsonArray>();
+      if (!segs.isNull()) {
+        for (JsonObject seg : segs) {
+          if (!seg.isNull() && (seg["ix"] | 128) == 128) seg["ix"] = 0;
+        }
+      }
+    }
+  }
+  // Timed show posts always send on-time duration. Stock WLED ignores the field.
+  attachMbShowDuration(wled.as<JsonObject>(), payload, plen);
+  // 4895 shares the Heartbeat effect. WLED needs this flag to draw the blink or dim instead.
+  if (mbFxOffset == 4 && payload && plen > 0) {
+    const uint8_t* prog = nullptr;
+    size_t progLen = 0;
+    size_t instOff = 0, instLen = 0;
+    JsonObject mb = wled["magicband"].as<JsonObject>();
+    if (!mb.isNull() && e9ShowProgram(payload, plen, prog, progLen)
+        && findShowInstruction(prog, progLen, "4895", 2, instOff, instLen)) {
+      mb["builtin"] = 0x95;
+    }
+  }
 
   String wledJson;
   serializeJson(wled, wledJson);

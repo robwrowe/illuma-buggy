@@ -37,6 +37,12 @@ whitelist). Re-check that file if this doc and firmware ever disagree.
 {"type":"wled_get_palettes"}
 {"type":"wled_get_fxdata"}
 {"type":"wled_get_state"}
+
+`wled_get_palettes` returns built-in names from `/json/pal` plus usermod palettes from
+`/json/info` `umpalnames` (ids `255 - i`). The assembled `wled_palettes` payload is an
+array of `{id, name}` objects. The MagicBand usermod palette is labeled `magicband` when
+its id matches `magicband.pal`. Older firmware still sends a plain name array; the app
+accepts both shapes.
 {"type":"brightness","value":180}
 ```
 
@@ -363,6 +369,7 @@ Reassemble by `type` until `"last":true`:
 ```json
 {"type":"preset_chunk","seq":0,"last":false,"data":"[…"}
 {"type":"wled_effects","seq":0,"last":false,"data":"[\"Solid\",…"}
+{"type":"wled_palettes","seq":0,"last":true,"data":"[{\"id\":0,\"name\":\"Default\"},{\"id\":255,\"name\":\"magicband\"}]"}
 ```
 
 App `CHUNKED_TYPES` map (`app/src/services/BLEService.ts`):

@@ -1,5 +1,13 @@
 /** WandSimulator HTTP client — single place for company-ID byte rules. */
 
+import {
+  cancelShowMirror,
+  mirrorPacketToWled,
+  mirrorShowBodyToWled,
+  packetFromWandLabLine,
+  withWledMirror,
+} from './wandLabDualSend';
+
 const COMPANY_ID = '8301';
 const SEND_TIMEOUT_MS = 8000;
 const DEFAULT_LAST_HOLD_MS = 3000;
@@ -202,27 +210,35 @@ export async function getStatus(ip) {
 }
 
 export async function sendLine(ip, line) {
-  const res = await fetch(`${baseUrl(ip)}/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ line }),
-    signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-  });
-  const j = await res.json();
-  if (!j.ok) throw new Error('Simulator rejected command');
-  return j;
+  const send = (async () => {
+    const res = await fetch(`${baseUrl(ip)}/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ line }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    const j = await res.json();
+    if (!j.ok) throw new Error('Simulator rejected command');
+    return j;
+  })();
+  const packet = packetFromWandLabLine(line);
+  if (!packet?.length) return send;
+  return withWledMirror(send, packet);
 }
 
 export async function sendHex(ip, payloadBytes) {
-  const res = await fetch(`${baseUrl(ip)}/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ hex: payloadToSendHex(payloadBytes) }),
-    signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-  });
-  const j = await res.json();
-  if (!j.ok) throw new Error('Simulator rejected payload');
-  return j;
+  const send = (async () => {
+    const res = await fetch(`${baseUrl(ip)}/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hex: payloadToSendHex(payloadBytes) }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    const j = await res.json();
+    if (!j.ok) throw new Error('Simulator rejected payload');
+    return j;
+  })();
+  return withWledMirror(send, payloadBytes);
 }
 
 export async function startShow(ip, body) {
@@ -233,10 +249,12 @@ export async function startShow(ip, body) {
   });
   const j = await res.json();
   if (!j.ok) throw new Error(j.error || 'Show rejected');
+  void mirrorShowBodyToWled(body).catch(() => {});
   return j;
 }
 
 export async function stopShow(ip) {
+  cancelShowMirror();
   const res = await fetch(`${baseUrl(ip)}/stop`, { method: 'POST' });
   const j = await res.json();
   if (!j.ok) throw new Error('Stop failed');

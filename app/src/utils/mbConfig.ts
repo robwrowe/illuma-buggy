@@ -279,6 +279,7 @@ export function normalizeMbMapping(raw: Partial<MbMappingConfig> | undefined): M
     base.rules = (raw as { rules: unknown[] }).rules;
   }
   if (Array.isArray((raw as { segmentMaps?: unknown }).segmentMaps)) {
+    // Keep each segment's mbRole. The board reads it when a MagicBand look is applied.
     base.segmentMaps = (raw as { segmentMaps: unknown[] }).segmentMaps;
   }
   return base;
@@ -376,7 +377,10 @@ function compactExtractTargets(targets: unknown): unknown[] | undefined {
       continue;
     }
     if (kind === 'maskColor') {
-      out.push({ k: 'maskColor', m: tgt.mask || 'all' });
+      const entry: Record<string, unknown> = { k: 'maskColor', m: tgt.mask || 'all' };
+      const slot = Number(tgt.colorSlot ?? tgt.c);
+      if (slot === 1 || slot === 2) entry.c = slot;
+      out.push(entry);
       continue;
     }
     out.push({ ...tgt });

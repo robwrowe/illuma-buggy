@@ -231,6 +231,26 @@ const spacedCenter = activeSegs(spaced).find((s) => s.id === 2);
 assert(spacedAll?.col?.[0]?.join(',') === '255,0,0', 'first color extract stays red when a parameter sits between colors');
 assert(spacedCenter?.col?.[0]?.join(',') === '0,255,0', 'second color extract is green, not the third palette slot');
 
+const slotMap = {
+  ...map,
+  segments: map.segments.map((s) => ({ ...s, maskAssignment: 'all' })),
+};
+const slotFire = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'map1',
+    extract: [{
+      ...colorExtract,
+      name: 'slot1',
+      targets: [{ kind: 'maskColor', mask: 'all', colorSlot: 1 }],
+    }],
+  },
+  segmentMaps: [slotMap],
+  choices: { 0: { color: '#0000ff' } },
+});
+const slotSeg = activeSegs(slotFire).find((s) => s.id === 1);
+assert(slotSeg?.col?.[1]?.join(',') === '0,0,255', 'mask color can write color slot 1');
+assert(slotSeg?.col?.[0]?.join(',') === '17,17,17', 'mask color slot 1 leaves the stored slot 0 color');
+
 const memoryStore = {};
 globalThis.localStorage = {
   getItem: (key) => (Object.prototype.hasOwnProperty.call(memoryStore, key) ? memoryStore[key] : null),
@@ -256,6 +276,85 @@ assert(
   'a saved color is not applied after the extract identity changes',
 );
 assert(directFireChoicesForRule(renamed)[1]?.number === 40, 'the other extract keeps its saved number');
+
+const mbMap = {
+  id: 'all',
+  ledmap: 0,
+  segments: [{
+    id: 'seg-all',
+    wledSegId: 0,
+    start: 0,
+    stop: 10,
+    fx: 0,
+    pal: 5,
+    colors: ['#000000', '#000000', '#000000'],
+  }],
+};
+const mbPayload = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'all',
+    effect: { enabled: true, fx: -1, pal: -1, mbFxOffset: 0, mbPalette: true, sx: 32, ix: 127 },
+    extract: [
+      { name: 'mb0', source: 'payloadBits', targets: [{ kind: 'segmentField', segmentId: 'seg-all', field: 'mb0' }] },
+      { name: 'mb1', source: 'payloadBits', targets: [{ kind: 'segmentField', segmentId: 'seg-all', field: 'mb1' }] },
+      { name: 'move', source: 'payloadBits', targets: [{ kind: 'segmentField', segmentId: 'seg-all', field: 'o1' }] },
+    ],
+  },
+  segmentMaps: [mbMap],
+  magicband: { firstFx: 223, pal: 255 },
+  choices: { 0: { number: 18 }, 1: { number: 4 }, 2: { number: 1 } },
+});
+const mbSeg = activeSegs(mbPayload)[0];
+assert(mbSeg?.fx === 223 && mbSeg?.pal === 255, 'MagicBand fire uses runtime firstFx and pal');
+assert(mbSeg?.col?.[0]?.join(',') === '18,4,255', 'mb0 and mb1 pack into the first color bytes');
+assert(mbSeg?.col?.[1]?.join(',') === '255,255,255', 'missing MagicBand colors stay 255');
+assert(mbSeg?.o1 === true, 'o1 is posted as a boolean');
+assert(mbSeg?.mb === undefined, 'the internal mb marker is not sent to WLED');
+assert(Array.isArray(mbPayload.magicband?.roles) && mbPayload.magicband.roles.length === 0, 'all-walk map clears roles with []');
+assert(mbPayload.magicband?.duration == null, 'rule fire has no packet on-time, so duration stays omitted');
+
+const ringMap = {
+  id: 'circle',
+  ledmap: 3,
+  segments: [
+    { id: 'outer', wledSegId: 0, start: 0, stop: 30, mbRole: 'outer', fx: 0, pal: 5, colors: ['#000', '#000', '#000'] },
+    { id: 'inner-a', wledSegId: 1, start: 30, stop: 50, mbRole: 'inner', fx: 0, pal: 5, colors: ['#000', '#000', '#000'] },
+    { id: 'inner-b', wledSegId: 2, start: 50, stop: 70, mbRole: 'inner', fx: 0, pal: 5, colors: ['#000', '#000', '#000'] },
+  ],
+};
+const ringPayload = buildDirectRuleWledPayload({
+  rule: {
+    segmentMapId: 'circle',
+    effect: { enabled: true, mbFxOffset: 5, mbPalette: true },
+    extract: [],
+  },
+  segmentMaps: [ringMap],
+  magicband: { firstFx: 223, pal: 255 },
+});
+assert(
+  JSON.stringify(ringPayload.magicband?.roles) === JSON.stringify([
+    { id: 0, role: 'outer' },
+    { id: 1, role: 'inner' },
+    { id: 2, role: 'inner' },
+  ]),
+  'segment map mbRole is posted on magicband.roles',
+);
+
+const maplessMb = buildDirectRuleWledPayload({
+  rule: { effect: { enabled: true, mbFxOffset: 0, mbPalette: true }, extract: [] },
+  magicband: { firstFx: 223, pal: 255 },
+});
+assert(Array.isArray(maplessMb.magicband?.roles) && maplessMb.magicband.roles.length === 0, 'map-less MagicBand look clears roles');
+
+let missingIds = false;
+try {
+  buildDirectRuleWledPayload({
+    rule: { effect: { enabled: true, mbFxOffset: 1, mbPalette: true } },
+  });
+} catch (err) {
+  missingIds = /json\/info/.test(String(err?.message || err));
+}
+assert(missingIds, 'MagicBand fire refuses to guess effect or palette ids');
 
 if (failed) {
   console.error(`\n${failed} failed`);

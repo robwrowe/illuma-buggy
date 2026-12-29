@@ -1,6 +1,6 @@
 // Dynamic packet/rule JSON — typed incrementally; keep JS-era inference from blocking tsc.
 // @ts-nocheck
-import { DEFAULT_MB_WLED_COLORS, MB_SEG_KEYS, MB_SEGMENT_META, defaultRandomPaletteIndices, normalizeRandomPool, normalizeBlendModeId, bmToBlendModeId, blendModeIdToBm } from './mbConstants';
+import { DEFAULT_MB_WLED_COLORS, MB_SEG_KEYS, MB_SEGMENT_META, defaultRandomPaletteIndices, normalizeRandomPool, normalizeBlendModeId, bmToBlendModeId, blendModeIdToBm, normalizeMbRole } from './mbConstants';
 import { defaultGradientMap, normalizeGradientMap } from './mbGradients';
 import { activeSegmentsFromPreset, buildRecalledSegment, formatSegRange, withResolvedGlobalCol } from '../wled/capture';
 
@@ -150,7 +150,12 @@ export function createEmptyExtractTarget(kind = 'maskColor') {
   if (kind === 'segmentColor') return { kind: 'segmentColor', segmentId: '', colorSlot: 0 };
   if (kind === 'segmentField') return { kind: 'segmentField', segmentId: '', field: '' };
   if (kind === 'ignore') return { kind: 'ignore' };
-  return { kind: 'maskColor', mask: 'all' };
+  return { kind: 'maskColor', mask: 'all', colorSlot: 0 };
+}
+
+function clampColorSlot(raw) {
+  const slot = Number(raw);
+  return slot === 1 || slot === 2 ? slot : 0;
 }
 
 export function createEmptyColorBlendSource(overrides = {}) {
@@ -292,6 +297,11 @@ export const SEGMENT_FIELD_PRESETS = [
   { value: 'o1', label: 'o1 (option 1)' },
   { value: 'o2', label: 'o2 (option 2)' },
   { value: 'o3', label: 'o3 (option 3)' },
+  { value: 'mb0', label: 'mb0 (MagicBand LED 0)' },
+  { value: 'mb1', label: 'mb1 (MagicBand LED 1)' },
+  { value: 'mb2', label: 'mb2 (MagicBand LED 2)' },
+  { value: 'mb3', label: 'mb3 (MagicBand LED 3)' },
+  { value: 'mb4', label: 'mb4 (MagicBand LED 4)' },
 ];
 
 /**
@@ -342,6 +352,7 @@ export function createEmptySegment(overrides = {}) {
     presetVariables: {},
     colors: ['', '', ''],
     maskAssignment: 'all',
+    mbRole: 'all',
     ...overrides,
   };
 }
@@ -409,6 +420,7 @@ export function mergeImportedSegmentsIntoMap(existingSegments, importedSegments)
         id: merged[idx].id,
         name: merged[idx].name,
         maskAssignment: merged[idx].maskAssignment,
+        mbRole: merged[idx].mbRole,
         presetId: merged[idx].presetId,
         presetVariables: merged[idx].presetVariables,
       };
@@ -824,11 +836,53 @@ export function normalizeSegmentOverrides(raw) {
 
 export const SEGMENT_SOURCE_MODES = ['global', 'perSegment'];
 
+/** Look fields that can follow `rule.effect` when the source is `default`. */
+export const RULE_EFFECT_LOOK_PROPS = ['fx', 'pal', 'sx', 'ix'];
+
 export function normalizeSegmentSourceMode(raw) {
   if (raw === 'global') return 'global';
   if (raw === 'perSegment') return 'perSegment';
-  // Legacy rules without the field keep the old per-segment editor.
+  // Callers that need a default pick one; legacy rules without a mode are inferred below.
   return 'perSegment';
+}
+
+function propEntrySignature(entry) {
+  const mode = entry?.mode || 'stored';
+  if (mode === 'custom') return `custom:${JSON.stringify(entry?.value ?? null)}`;
+  if (mode === 'swatch') return `swatch:${entry?.swatchId || ''}`;
+  return mode;
+}
+
+function segmentOverrideSignature(ov) {
+  const n = { ...createEmptySegmentOverride(), ...(ov || {}) };
+  const parts = SEG_OVERRIDE_PROPS
+    .filter((prop) => !SEG_OVERRIDE_FLIP_PROPS.includes(prop))
+    .map((prop) => `${prop}:${propEntrySignature(n[prop])}`);
+  [0, 1, 2].forEach((slot) => {
+    parts.push(`colors.${slot}:${propEntrySignature(n.colors?.[slot])}`);
+  });
+  return parts.join('|');
+}
+
+/**
+ * True when every listed segment override is the same look, ignoring rev/mi
+ * (those stay per segment). Empty or a single entry counts as uniform.
+ */
+export function segmentOverridesAreUniform(segmentOverrides) {
+  const ovs = normalizeSegmentOverrides(segmentOverrides);
+  const entries = Object.values(ovs);
+  if (entries.length <= 1) return true;
+  const first = segmentOverrideSignature(entries[0]);
+  return entries.every((ov) => segmentOverrideSignature(ov) === first);
+}
+
+/**
+ * Rule editor mode. Explicit global/perSegment is kept. Missing mode becomes
+ * global when the listed overrides match (legacy configs open in the simple editor).
+ */
+export function resolveRuleSegmentSourceMode(rawMode, segmentOverrides) {
+  if (rawMode === 'global' || rawMode === 'perSegment') return rawMode;
+  return segmentOverridesAreUniform(segmentOverrides) ? 'global' : 'perSegment';
 }
 
 const DEFAULT_PRESET_GLOBAL = {
@@ -1014,6 +1068,22 @@ export function patchGlobalSegmentProp(segments, overrides, propKey, entry) {
   return applySegmentOverrideToAll(segments, next, overrides);
 }
 
+/** Point fx/pal/sx/ix at `rule.effect` on every map segment. */
+export function applyRuleEffectLookToAll(segments, existing = {}) {
+  const template = getGlobalSegmentOverrideTemplate(segments, existing);
+  const next = { ...createEmptySegmentOverride(), ...template };
+  RULE_EFFECT_LOOK_PROPS.forEach((prop) => {
+    next[prop] = { mode: 'default' };
+  });
+  return applySegmentOverrideToAll(segments, next, existing);
+}
+
+/** True when the global template uses `default` for fx, pal, sx, and ix. */
+export function globalLookUsesRuleEffect(segments, overrides) {
+  const template = getGlobalSegmentOverrideTemplate(segments, overrides);
+  return RULE_EFFECT_LOOK_PROPS.every((prop) => (template[prop]?.mode || 'stored') === 'default');
+}
+
 /**
  * Keys driven by extract targets for a segment: 'fx'|'pal'|'sx'|'ix'|'blend'|'colors.0'|…
  * Used by the override table to show Extracted as read-only.
@@ -1040,7 +1110,7 @@ export function extractDrivenKeysForSegment(extracts, segId, segMaskAssignment =
       } else if (t.kind === 'maskColor' || t.kind === 'color') {
         const mask = t.mask || t.segment || 'all';
         if (mask === 'all' || (segMaskAssignment && mask === segMaskAssignment)) {
-          keys.add('colors.0');
+          keys.add(`colors.${clampColorSlot(t.colorSlot ?? t.c)}`);
         }
       }
     });
@@ -1185,8 +1255,7 @@ export function normalizeExtractTarget(raw) {
   if (!raw || typeof raw !== 'object') return createEmptyExtractTarget('maskColor');
   const kind = raw.kind;
   if (kind === 'segmentColor') {
-    const slot = Number(raw.colorSlot);
-    const colorSlot = slot === 1 || slot === 2 ? slot : 0;
+    const colorSlot = clampColorSlot(raw.colorSlot ?? raw.c);
     const segmentIds = Array.isArray(raw.segmentIds)
       ? raw.segmentIds.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim())
       : [];
@@ -1201,7 +1270,7 @@ export function normalizeExtractTarget(raw) {
   }
   if (kind === 'maskColor') {
     const mask = typeof raw.mask === 'string' && MB_SEG_KEY_SET.has(raw.mask) ? raw.mask : 'all';
-    return { kind: 'maskColor', mask };
+    return { kind: 'maskColor', mask, colorSlot: clampColorSlot(raw.colorSlot ?? raw.c) };
   }
   if (kind === 'segmentField') {
     return {
@@ -1214,7 +1283,8 @@ export function normalizeExtractTarget(raw) {
   return createEmptyExtractTarget('maskColor');
 }
 
-const CHANNEL_SCALES = new Set(['bitReplicate6to8', 'direct8', 'none']);
+// times2 doubles the band's 0-127 RGB channels. Dropping it here halves their brightness.
+const CHANNEL_SCALES = new Set(['bitReplicate6to8', 'times2', 'direct8', 'none']);
 
 function normalizeColorBlendSource(raw, fallbackOffset = 0) {
   const d = createEmptyColorBlendSource({ offset: fallbackOffset });
@@ -1647,6 +1717,7 @@ export function normalizeSegment(raw) {
     presetVariables: normalizePresetVariables(raw.presetVariables),
     colors: [0, 1, 2].map((i) => normalizeHexOrEmpty(colorsSrc[i])),
     maskAssignment,
+    mbRole: normalizeMbRole(raw.mbRole),
   };
 }
 
@@ -1717,13 +1788,25 @@ export function normalizeStopTransition(raw) {
 export function normalizeRuleEffect(raw) {
   const d = createEmptyRuleEffect();
   if (!raw || typeof raw !== 'object') return { ...d };
-  return {
+  const effect = {
     enabled: !!raw.enabled,
     fx: Number.isFinite(raw.fx) ? Number(raw.fx) : d.fx,
     pal: Number.isFinite(raw.pal) ? Number(raw.pal) : d.pal,
     sx: Number.isFinite(raw.sx) ? Math.min(255, Math.max(0, Number(raw.sx))) : d.sx,
     ix: Number.isFinite(raw.ix) ? Math.min(255, Math.max(0, Number(raw.ix))) : d.ix,
   };
+  // MagicBand rules resolve fx/pal from /json/info at apply time.
+  if (Number.isFinite(raw.mbFxOffset) && Number(raw.mbFxOffset) >= 0) {
+    effect.mbFxOffset = Math.round(Number(raw.mbFxOffset));
+  }
+  if (raw.mbPalette) effect.mbPalette = true;
+  ['c1', 'c2', 'c3'].forEach((key) => {
+    if (Number.isFinite(raw[key])) effect[key] = Math.round(Number(raw[key]));
+  });
+  ['o1', 'o2', 'o3'].forEach((key) => {
+    if (typeof raw[key] === 'boolean') effect[key] = raw[key];
+  });
+  return effect;
 }
 
 export const BAND_GROUP_MODES = ['extract', 'fixed', 'random', 'unit'];
@@ -1758,7 +1841,10 @@ export function normalizeMbRule(raw, index = 0) {
     fallbackDuration: normalizeFallbackDuration(raw.fallbackDuration),
     startTransition: normalizeStartTransition(raw.startTransition),
     stopTransition: normalizeStopTransition(raw.stopTransition),
-    segmentSourceMode: normalizeSegmentSourceMode(raw.segmentSourceMode),
+    segmentSourceMode: resolveRuleSegmentSourceMode(
+      raw.segmentSourceMode,
+      raw.segmentOverrides,
+    ),
     segmentOverrides: normalizeSegmentOverrides(raw.segmentOverrides),
   };
 }
@@ -1894,7 +1980,7 @@ export function compactSegmentOverrides(segmentOverrides) {
 /**
  * Compact extract[].targets[] for BLE:
  *   segmentColor → { s, c? } (kind omitted; firmware defaults)
- *   maskColor → { k: 'maskColor', m }
+ *   maskColor → { k: 'maskColor', m, c? }
  *   ignore → dropped
  */
 export function compactExtractTargets(targets) {
@@ -1913,7 +1999,10 @@ export function compactExtractTargets(targets) {
       continue;
     }
     if (kind === 'maskColor') {
-      out.push({ k: 'maskColor', m: t.mask || 'all' });
+      const entry = { k: 'maskColor', m: t.mask || t.m || 'all' };
+      const slot = clampColorSlot(t.colorSlot ?? t.c);
+      if (slot) entry.c = slot;
+      out.push(entry);
       continue;
     }
     // Unknown / future kinds: keep verbose shape
@@ -2248,6 +2337,29 @@ export function presetWledForBoard(preset, segmentMaps) {
   }
   // Always set ledmap (mirrors firmware) so preview/sync match applyPreset even at 0.
   wled.ledmap = resolvePresetLedmap(preset, segmentMaps);
+  const roleMap = preset?.segmentMapId === CUSTOM_SEGMENT_MAP_ID
+    ? preset.customSegmentMap
+    : (segmentMaps || []).find((m) => m.id === preset?.segmentMapId);
+  attachMbRoles(wled, roleMap);
+  return wled;
+}
+
+/**
+ * Roles the MagicBand effect reads. Segments left on "all" keep the default walk.
+ * Always sets magicband.roles (use [] when every segment walks the band) so WLED
+ * clears stale roles from the previous look — see docs/wled-magicband-led-roles.md.
+ */
+export function attachMbRoles(wled, segmentMap) {
+  if (!wled) return wled;
+  const roles = [];
+  for (const seg of segmentMap?.segments || []) {
+    const role = normalizeMbRole(seg?.mbRole);
+    if (role === 'all') continue;
+    const id = Number(seg?.wledSegId);
+    if (!Number.isFinite(id) || id < 0) continue;
+    roles.push({ id, role });
+  }
+  wled.magicband = { ...(wled.magicband || {}), roles };
   return wled;
 }
 

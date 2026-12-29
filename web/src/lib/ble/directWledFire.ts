@@ -6,6 +6,7 @@ import { finalizeWledSegmentPayload } from './chunking';
 import { blendModeIdToBm, STRIP_LED_COUNT } from './mbConstants';
 import {
   normalizeSegmentOverrides,
+  attachMbRoles,
   presetWledForBoard,
 } from './mbMapping';
 
@@ -220,15 +221,61 @@ function setSegColorSlot(seg, colorSlot, rgb) {
   seg.col[slot] = [rgb[0], rgb[1], rgb[2]];
 }
 
+function setSegMbColor(seg, led, index) {
+  if (led < 0 || led > 4) return;
+  if (seg.mb !== 1) {
+    seg.mb = 1;
+    seg.col = [
+      [255, 255, 255],
+      [255, 255, 255],
+      [255, 255, 255],
+    ];
+  }
+  const slot = Math.floor(led / 3);
+  const channel = led % 3;
+  if (!Array.isArray(seg.col[slot])) seg.col[slot] = [255, 255, 255];
+  seg.col[slot][channel] = index > 31 ? 255 : index;
+}
+
 function setSegNumericField(seg, field, value) {
   if (!field) return 0;
   let iv = Math.round(Number(value));
   if (!Number.isFinite(iv)) iv = 0;
   if (iv < 0) iv = 0;
+  if (field[0] === 'm' && field[1] === 'b' && field[2] && !field[3]) {
+    setSegMbColor(seg, field.charCodeAt(2) - 48, iv);
+    return iv > 31 ? 255 : iv;
+  }
+  if (field[0] === 'o' && field[1] >= '1' && field[1] <= '3' && !field[2]) {
+    seg[field] = iv !== 0;
+    return iv !== 0 ? 1 : 0;
+  }
   const uncapped = field === 'fx' || field === 'pal' || field === 'transition';
   if (!uncapped && iv > 255) iv = 255;
   seg[field] = iv;
   return iv;
+}
+
+/** Resolve MagicBand fx/pal from /json/info ids. Leaves other rules unchanged. */
+export function resolveMagicBandEffect(effect, magicband) {
+  if (!effect || typeof effect !== 'object') return effect || {};
+  const next = { ...effect };
+  const offset = Number(effect.mbFxOffset);
+  const firstFx = Number(magicband?.firstFx);
+  const pal = Number(magicband?.pal);
+  if (Number.isFinite(offset) && offset >= 0) {
+    if (!Number.isFinite(firstFx) || firstFx < 0) {
+      throw new Error('MagicBand effect id is missing from /json/info');
+    }
+    next.fx = Math.round(firstFx) + Math.round(offset);
+  }
+  if (effect.mbPalette) {
+    if (!Number.isFinite(pal) || pal < 0) {
+      throw new Error('MagicBand palette id is missing from /json/info');
+    }
+    next.pal = Math.round(pal);
+  }
+  return next;
 }
 
 function wledIdOf(def) {
@@ -519,10 +566,11 @@ function applyExtractChoices(wled, rule, ruleMap, choices) {
       }
       if ((kind === 'maskColor' || kind === 'color') && controls.wantsColor) {
         const mask = kind === 'color' ? (tgt.segment || 'all') : (tgt.m || tgt.mask || 'all');
+        const slot = tgt.c ?? tgt.colorSlot ?? 0;
         (ruleMap?.segments || []).forEach((def) => {
           const assign = def?.maskAssignment || '';
           if (assign === 'ignore' || assign !== mask) return;
-          paint(ensureWledSeg(wled, def), 0);
+          paint(ensureWledSeg(wled, def), slot);
         });
         return;
       }
@@ -562,8 +610,8 @@ function stripInternal(wled) {
  * `choices` is keyed by extract index: `{ color?: '#rrggbb', number?: number }`.
  * `transition` is 0 so the controller snaps to the look.
  */
-export function buildDirectRuleWledPayload({ rule, segmentMaps = [], presets = [], choices = {} }) {
-  const effect = rule?.effect || {};
+export function buildDirectRuleWledPayload({ rule, segmentMaps = [], presets = [], choices = {}, magicband = null }) {
+  const effect = resolveMagicBandEffect(rule?.effect || {}, magicband);
   const ruleEffectEnabled = !!effect.enabled;
   const presetId = rule?.presetId || '';
   const preset = presetId ? (presets || []).find((p) => p.id === presetId) : null;
@@ -593,6 +641,17 @@ export function buildDirectRuleWledPayload({ rule, segmentMaps = [], presets = [
 
   if (!wled) wled = fullStripFromEffect(effect, !presetId && ruleEffectEnabled);
 
+  if (Number(effect.mbFxOffset) >= 0 || effect.mbPalette) {
+    (wled.seg || []).forEach((seg) => {
+      if (!seg || Number(seg.stop) <= Number(seg.start ?? 0)) return;
+      if (Number(effect.mbFxOffset) >= 0 && Number(effect.fx) >= 0) seg.fx = Number(effect.fx);
+      if (effect.mbPalette && Number(effect.pal) >= 0) {
+        seg.pal = Number(effect.pal);
+        setSegNumericField(seg, 'mb0', 255);
+      }
+    });
+  }
+
   applyExtractChoices(wled, rule, ruleMap, choices);
 
   // Map-less presets recall a segment with fx/pal and no range. Give it the
@@ -607,6 +666,11 @@ export function buildDirectRuleWledPayload({ rule, segmentMaps = [], presets = [
   wled.ledmap = Number.isFinite(mapLed) && mapLed > 0 ? Math.round(mapLed) : 0;
   wled.on = true;
   stripInternal(wled);
+  (wled.seg || []).forEach((seg) => {
+    if (seg && typeof seg === 'object') delete seg.mb;
+  });
+
+  if (Number(effect.mbFxOffset) >= 0 || effect.mbPalette) attachMbRoles(wled, ruleMap);
 
   const out = finalizeWledSegmentPayload(wled);
   out.transition = 0;

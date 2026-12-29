@@ -148,10 +148,37 @@ void setSegColorSlot(JsonObject segObj, int colorSlot, uint8_t r, uint8_t g, uin
   }
 }
 
+// Palette number for LED 0-4 of the MagicBand effects ("mb0".."mb4"). WLED's "magicband"
+// palette reads the first five color bytes as palette numbers. 255 means "not given".
+static void setSegMbColor(JsonObject segObj, int led, int index) {
+  if (led < 0 || led > 4) return;
+  if (!segObj.containsKey("mb")) {
+    segObj["mb"] = 1;  // WLED ignores this key
+    segObj.remove("col");
+    JsonArray col = segObj.createNestedArray("col");
+    for (int i = 0; i < 3; i++) {
+      JsonArray rgb = col.createNestedArray();
+      if (rgb.isNull()) return;  // document full
+      rgb.add(255);
+      rgb.add(255);
+      rgb.add(255);
+    }
+  }
+  segObj["col"][led / 3][led % 3] = index > 31 ? 255 : index;
+}
+
 void setSegNumericField(JsonObject segObj, const char* field, float value) {
   if (!field || !field[0]) return;
   int iv = (int)lroundf(value);
   if (iv < 0) iv = 0;
+  if (field[0] == 'm' && field[1] == 'b' && field[2] && !field[3]) {
+    setSegMbColor(segObj, field[2] - '0', iv);
+    return;
+  }
+  if (field[0] == 'o' && field[1] >= '1' && field[1] <= '3' && !field[2]) {
+    segObj[field] = iv != 0;  // WLED ignores a number here; it needs true/false
+    return;
+  }
   if (iv > 255 && strcmp(field, "fx") != 0 && strcmp(field, "pal") != 0 &&
       strcmp(field, "transition") != 0) {
     iv = 255;
@@ -166,6 +193,29 @@ static void copyGlobalColOntoSeg(JsonObject seg, JsonObject globalLook) {
     JsonArray rgb = gcol[i].as<JsonArray>();
     if (rgb.isNull() || rgb.size() < 3) continue;
     setSegColorSlot(seg, i, (uint8_t)(rgb[0] | 0), (uint8_t)(rgb[1] | 0), (uint8_t)(rgb[2] | 0));
+  }
+}
+
+void attachMbRoles(JsonObject wled, JsonObject segMap) {
+  if (wled.isNull() || segMap.isNull()) return;
+  JsonArray defs = segMap["segments"].as<JsonArray>();
+  if (defs.isNull()) return;
+  JsonArray roles;
+  bool any = false;
+  for (JsonVariant v : defs) {
+    if (!v.is<JsonObject>()) continue;
+    JsonObject def = v.as<JsonObject>();
+    const char* role = def["mbRole"] | "";
+    if (!role[0] || strcmp(role, "all") == 0) continue;
+    if (!any) {
+      JsonObject mb = wled["magicband"].as<JsonObject>();
+      if (mb.isNull()) mb = wled.createNestedObject("magicband");
+      roles = mb.createNestedArray("roles");
+      any = true;
+    }
+    JsonObject item = roles.createNestedObject();
+    item["id"] = def["wledSegId"] | 0;
+    item["role"] = role;
   }
 }
 
@@ -564,6 +614,7 @@ bool buildWledFromPresetDoc(JsonDocument& presetDoc, JsonDocument& outWledDoc) {
     wled["ledmap"] = presetLedmap.is<int>()
       ? presetLedmap.as<int>()
       : (int)(segMap["ledmap"] | 0);
+    attachMbRoles(wled, segMap);
     return true;
   }
 

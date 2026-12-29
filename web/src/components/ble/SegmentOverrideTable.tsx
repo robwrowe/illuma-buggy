@@ -7,6 +7,7 @@ import {
   SimpleGrid,
   Slider,
   Stack,
+  Switch,
   Text,
   TextInput,
 } from '@mantine/core';
@@ -14,13 +15,16 @@ import { SearchableSelect } from '../shared/SearchableSelect';
 import { SwatchColorPicker } from '../shared/SwatchColorPicker';
 import { AppButton } from '../shared/styles';
 import {
+  applyRuleEffectLookToAll,
   applySegmentOverrideToAll,
+  createEmptyRuleEffect,
   createEmptySegmentOverride,
   extractDrivenKeysForSegment,
   getGlobalSegmentOverrideTemplate,
   normalizeSegmentOverrides,
   normalizeSegmentSourceMode,
   patchGlobalSegmentProp,
+  RULE_EFFECT_LOOK_PROPS,
   segmentDisplayName,
   SEG_OVERRIDE_CUSTOM_BOOL,
   SEG_OVERRIDE_CUSTOM_NUM,
@@ -52,13 +56,7 @@ function flipEntryFromUi(ui) {
   return { mode: 'stored' };
 }
 
-const SOURCE_SCOPE_OPTS = [
-  { label: 'Global', value: 'global' },
-  { label: 'Per-segment', value: 'perSegment' },
-];
-
-/** Properties shown in the global editor (most common + WLED custom vars). */
-const GLOBAL_PROP_COLS = [
+const PROP_COLS = [
   { key: 'fx', label: 'Effect' },
   { key: 'pal', label: 'Palette' },
   { key: 'sx', label: 'Speed' },
@@ -69,10 +67,6 @@ const GLOBAL_PROP_COLS = [
   { key: 'o1', label: 'Option 1' },
   { key: 'o2', label: 'Option 2' },
   { key: 'o3', label: 'Option 3' },
-];
-
-const PROP_COLS = [
-  ...GLOBAL_PROP_COLS,
   { key: 'blend', label: 'Blend' },
   { key: 'colors.0', label: 'Color 1', colorSlot: 0 },
   { key: 'colors.1', label: 'Color 2', colorSlot: 1 },
@@ -102,21 +96,76 @@ function setPropEntry(ov, key, entry) {
   return next;
 }
 
-function PropCell({
+function lookPropEqual(a, b) {
+  const am = a?.mode || 'stored';
+  const bm = b?.mode || 'stored';
+  if (am !== bm) return false;
+  if (am === 'custom') return JSON.stringify(a?.value ?? null) === JSON.stringify(b?.value ?? null);
+  if (am === 'swatch') return (a?.swatchId || '') === (b?.swatchId || '');
+  return true;
+}
+
+function segmentLooksLikeTemplate(ov, template) {
+  const left = { ...createEmptySegmentOverride(), ...(ov || {}) };
+  const right = { ...createEmptySegmentOverride(), ...(template || {}) };
+  for (const col of PROP_COLS) {
+    if (!lookPropEqual(getPropEntry(left, col.key), getPropEntry(right, col.key))) return false;
+  }
+  return true;
+}
+
+function customSeedValue(propKey, storedSeg, colorSlot) {
+  if (propKey === 'fx') return storedSeg?.fx >= 0 ? storedSeg.fx : 0;
+  if (propKey === 'pal') return storedSeg?.pal >= 0 ? storedSeg.pal : 0;
+  if (propKey === 'sx') return storedSeg?.sx ?? 128;
+  if (propKey === 'ix') return storedSeg?.ix ?? 128;
+  if (propKey === 'blend') return storedSeg?.blend || 'top';
+  if (SEG_OVERRIDE_CUSTOM_NUM[propKey]) {
+    const meta = SEG_OVERRIDE_CUSTOM_NUM[propKey];
+    const raw = storedSeg?.[propKey];
+    return Number.isFinite(raw)
+      ? Math.min(meta.max, Math.max(meta.min, Math.round(raw)))
+      : meta.def;
+  }
+  if (SEG_OVERRIDE_CUSTOM_BOOL[propKey]) {
+    return typeof storedSeg?.[propKey] === 'boolean'
+      ? storedSeg[propKey]
+      : SEG_OVERRIDE_CUSTOM_BOOL[propKey].def;
+  }
+  if (colorSlot !== undefined) return storedSeg?.colors?.[colorSlot] || '#ffffff';
+  return 0;
+}
+
+function storedHint(propKey, storedSeg, colorSlot) {
+  if (propKey === 'fx') return storedSeg?.fx >= 0 ? ` · fx ${storedSeg.fx}` : ' · Solid';
+  if (propKey === 'pal') return storedSeg?.pal >= 0 ? ` · pal ${storedSeg.pal}` : ' · —';
+  if (propKey === 'sx') return ` · ${storedSeg?.sx ?? 128}`;
+  if (propKey === 'ix') return ` · ${storedSeg?.ix ?? 128}`;
+  if (propKey === 'blend') return ` · ${storedSeg?.blend || 'top'}`;
+  if (SEG_OVERRIDE_CUSTOM_NUM[propKey]) {
+    return Number.isFinite(storedSeg?.[propKey]) ? ` · ${storedSeg[propKey]}` : ' · —';
+  }
+  if (SEG_OVERRIDE_CUSTOM_BOOL[propKey]) {
+    return typeof storedSeg?.[propKey] === 'boolean'
+      ? ` · ${storedSeg[propKey] ? 'on' : 'off'}`
+      : ' · —';
+  }
+  if (colorSlot !== undefined) {
+    return storedSeg?.colors?.[colorSlot] ? ` · ${storedSeg.colors[colorSlot]}` : ' · —';
+  }
+  return '';
+}
+
+function PropValueWidgets({
   propKey,
-  label,
-  colorSlot = undefined,
+  colorSlot,
   entry,
-  extracted,
-  storedSeg,
   effectOptions,
   paletteOptions,
   colorLibrary,
   onSaveToLibrary,
   onChange,
 }) {
-  const mode = extracted ? 'extract' : entry?.mode || 'stored';
-  const displayMode = mode === 'swatch' ? 'custom' : mode;
   const fxOpts = (effectOptions || []).map((e) => ({
     value: String(e.id),
     label: e.name,
@@ -127,69 +176,15 @@ function PropCell({
     label: p.name,
     searchText: `${p.id} ${p.name}`,
   }));
-
-  if (extracted) {
-    return (
-      <Stack gap={2}>
-        <Text size="xs" fw={600} c="dimmed">
-          {label}
-        </Text>
-        <Text size="xs" c="violet">
-          Extracted
-        </Text>
-        <Text size="xs" c="dimmed">
-          set via extract target
-        </Text>
-      </Stack>
-    );
-  }
-
-  const setMode = (nextMode) => {
-    if (nextMode === 'custom') {
-      let value;
-      if (propKey === 'fx') value = storedSeg?.fx >= 0 ? storedSeg.fx : 0;
-      else if (propKey === 'pal') value = storedSeg?.pal >= 0 ? storedSeg.pal : 0;
-      else if (propKey === 'sx') value = storedSeg?.sx ?? 128;
-      else if (propKey === 'ix') value = storedSeg?.ix ?? 128;
-      else if (propKey === 'blend') value = storedSeg?.blend || 'top';
-      else if (SEG_OVERRIDE_CUSTOM_NUM[propKey]) {
-        const meta = SEG_OVERRIDE_CUSTOM_NUM[propKey];
-        const raw = storedSeg?.[propKey];
-        value = Number.isFinite(raw)
-          ? Math.min(meta.max, Math.max(meta.min, Math.round(raw)))
-          : meta.def;
-      } else if (SEG_OVERRIDE_CUSTOM_BOOL[propKey]) {
-        value =
-          typeof storedSeg?.[propKey] === 'boolean'
-            ? storedSeg[propKey]
-            : SEG_OVERRIDE_CUSTOM_BOOL[propKey].def;
-      } else if (colorSlot !== undefined) value = storedSeg?.colors?.[colorSlot] || '#ffffff';
-      onChange({ mode: 'custom', value });
-    } else {
-      onChange({ mode: nextMode });
-    }
-  };
-
   const swatchValue = (() => {
-    if (mode === 'swatch') return { mode: 'swatch', swatchId: entry.swatchId };
-    if (mode === 'custom') return { mode: 'custom', value: entry?.value || '#ffffff' };
+    if (entry?.mode === 'swatch') return { mode: 'swatch', swatchId: entry.swatchId };
+    if (entry?.mode === 'custom') return { mode: 'custom', value: entry?.value || '#ffffff' };
     return null;
   })();
 
   return (
-    <Stack gap={4}>
-      <Text size="xs" fw={600} c="dimmed">
-        {label}
-      </Text>
-      <SegmentedControl
-        size="xs"
-        fullWidth
-        value={displayMode === 'extract' ? 'stored' : displayMode}
-        onChange={setMode}
-        data={MODE_OPTS}
-        styles={{ root: { flexWrap: 'wrap' }, label: { fontSize: 10, paddingInline: 4 } }}
-      />
-      {displayMode === 'custom' && propKey === 'fx' && (
+    <>
+      {propKey === 'fx' && (
         <SearchableSelect
           size="xs"
           value={entry?.value !== undefined && entry.value !== null ? String(entry.value) : ''}
@@ -201,7 +196,7 @@ function PropCell({
           allowEmpty
         />
       )}
-      {displayMode === 'custom' && propKey === 'pal' && (
+      {propKey === 'pal' && (
         <SearchableSelect
           size="xs"
           value={entry?.value !== undefined && entry.value !== null ? String(entry.value) : ''}
@@ -213,7 +208,7 @@ function PropCell({
           allowEmpty
         />
       )}
-      {displayMode === 'custom' && (propKey === 'sx' || propKey === 'ix') && (
+      {(propKey === 'sx' || propKey === 'ix') && (
         <Slider
           size="xs"
           min={0}
@@ -222,7 +217,7 @@ function PropCell({
           onChange={(v) => onChange({ mode: 'custom', value: v })}
         />
       )}
-      {displayMode === 'custom' && SEG_OVERRIDE_CUSTOM_NUM[propKey] && (
+      {SEG_OVERRIDE_CUSTOM_NUM[propKey] && (
         <Stack gap={2}>
           <Slider
             size="xs"
@@ -239,7 +234,7 @@ function PropCell({
           </Text>
         </Stack>
       )}
-      {displayMode === 'custom' && SEG_OVERRIDE_CUSTOM_BOOL[propKey] && (
+      {SEG_OVERRIDE_CUSTOM_BOOL[propKey] && (
         <Checkbox
           size="xs"
           label={entry?.value ? 'on' : 'off'}
@@ -247,7 +242,7 @@ function PropCell({
           onChange={(e) => onChange({ mode: 'custom', value: e.target.checked })}
         />
       )}
-      {displayMode === 'custom' && propKey === 'blend' && (
+      {propKey === 'blend' && (
         <SearchableSelect
           size="xs"
           value={entry?.value || 'top'}
@@ -256,7 +251,7 @@ function PropCell({
           allowEmpty={false}
         />
       )}
-      {displayMode === 'custom' && colorSlot !== undefined && colorLibrary != null && (
+      {colorSlot !== undefined && colorLibrary != null && (
         <SwatchColorPicker
           value={swatchValue}
           colorLibrary={colorLibrary}
@@ -272,7 +267,7 @@ function PropCell({
           }}
         />
       )}
-      {displayMode === 'custom' && colorSlot !== undefined && colorLibrary == null && (
+      {colorSlot !== undefined && colorLibrary == null && (
         <Group gap={4} wrap="nowrap">
           <div
             style={{
@@ -301,22 +296,79 @@ function PropCell({
           />
         </Group>
       )}
+    </>
+  );
+}
+
+function PropCell({
+  propKey,
+  label,
+  colorSlot = undefined,
+  entry,
+  extracted,
+  storedSeg,
+  effectOptions,
+  paletteOptions,
+  colorLibrary,
+  onSaveToLibrary,
+  onChange,
+}) {
+  const mode = extracted ? 'extract' : entry?.mode || 'stored';
+  const displayMode = mode === 'swatch' ? 'custom' : mode;
+
+  if (extracted) {
+    return (
+      <Stack gap={2}>
+        <Text size="xs" fw={600} c="dimmed">
+          {label}
+        </Text>
+        <Text size="xs" c="violet">
+          Extracted
+        </Text>
+        <Text size="xs" c="dimmed">
+          set via extract target
+        </Text>
+      </Stack>
+    );
+  }
+
+  const setMode = (nextMode) => {
+    if (nextMode === 'custom') {
+      onChange({ mode: 'custom', value: customSeedValue(propKey, storedSeg, colorSlot) });
+    } else {
+      onChange({ mode: nextMode });
+    }
+  };
+
+  return (
+    <Stack gap={4}>
+      <Text size="xs" fw={600} c="dimmed">
+        {label}
+      </Text>
+      <SegmentedControl
+        size="xs"
+        fullWidth
+        value={displayMode === 'extract' ? 'stored' : displayMode}
+        onChange={setMode}
+        data={MODE_OPTS}
+        styles={{ root: { flexWrap: 'wrap' }, label: { fontSize: 10, paddingInline: 4 } }}
+      />
+      {displayMode === 'custom' && (
+        <PropValueWidgets
+          propKey={propKey}
+          colorSlot={colorSlot}
+          entry={entry}
+          effectOptions={effectOptions}
+          paletteOptions={paletteOptions}
+          colorLibrary={colorLibrary}
+          onSaveToLibrary={onSaveToLibrary}
+          onChange={onChange}
+        />
+      )}
       {mode === 'stored' && (
         <Text size="xs" c="dimmed">
           map
-          {propKey === 'fx' && (storedSeg?.fx >= 0 ? ` · fx ${storedSeg.fx}` : ' · Solid')}
-          {propKey === 'pal' && (storedSeg?.pal >= 0 ? ` · pal ${storedSeg.pal}` : ' · —')}
-          {propKey === 'sx' && ` · ${storedSeg?.sx ?? 128}`}
-          {propKey === 'ix' && ` · ${storedSeg?.ix ?? 128}`}
-          {propKey === 'blend' && ` · ${storedSeg?.blend || 'top'}`}
-          {SEG_OVERRIDE_CUSTOM_NUM[propKey] &&
-            (Number.isFinite(storedSeg?.[propKey]) ? ` · ${storedSeg[propKey]}` : ' · —')}
-          {SEG_OVERRIDE_CUSTOM_BOOL[propKey] &&
-            (typeof storedSeg?.[propKey] === 'boolean'
-              ? ` · ${storedSeg[propKey] ? 'on' : 'off'}`
-              : ' · —')}
-          {colorSlot !== undefined &&
-            (storedSeg?.colors?.[colorSlot] ? ` · ${storedSeg.colors[colorSlot]}` : ' · —')}
+          {storedHint(propKey, storedSeg, colorSlot)}
         </Text>
       )}
       {mode === 'default' && (
@@ -332,17 +384,228 @@ function PropCell({
   );
 }
 
+function GlobalPropCell({
+  propKey,
+  label,
+  colorSlot = undefined,
+  entry,
+  extracted,
+  storedSeg,
+  defaultLabel,
+  allowDefault,
+  effectOptions,
+  paletteOptions,
+  colorLibrary,
+  onSaveToLibrary,
+  onChange,
+}) {
+  const mode = extracted ? 'extract' : entry?.mode || 'stored';
+  const displayMode = mode === 'swatch' ? 'custom' : mode;
+  const sourceOpts = [
+    { value: 'stored', label: 'Map stored', searchText: 'stored map' },
+    ...(allowDefault
+      ? [{ value: 'default', label: defaultLabel, searchText: `default ${defaultLabel}` }]
+      : []),
+    { value: 'custom', label: 'Custom', searchText: 'custom' },
+  ];
+
+  if (extracted) {
+    return (
+      <Stack gap={2}>
+        <Text size="xs" fw={600} c="dimmed">
+          {label}
+        </Text>
+        <Text size="xs" c="violet">
+          Extracted
+        </Text>
+        <Text size="xs" c="dimmed">
+          set via extract target
+        </Text>
+      </Stack>
+    );
+  }
+
+  const setSource = (nextMode) => {
+    if (nextMode === 'custom') {
+      onChange({ mode: 'custom', value: customSeedValue(propKey, storedSeg, colorSlot) });
+    } else {
+      onChange({ mode: nextMode });
+    }
+  };
+
+  return (
+    <Stack gap={4}>
+      <Text size="xs" fw={600} c="dimmed">
+        {label}
+      </Text>
+      <SearchableSelect
+        size="xs"
+        value={displayMode === 'extract' ? 'stored' : displayMode}
+        onChange={setSource}
+        options={sourceOpts}
+        allowEmpty={false}
+      />
+      {displayMode === 'custom' && (
+        <PropValueWidgets
+          propKey={propKey}
+          colorSlot={colorSlot}
+          entry={entry}
+          effectOptions={effectOptions}
+          paletteOptions={paletteOptions}
+          colorLibrary={colorLibrary}
+          onSaveToLibrary={onSaveToLibrary}
+          onChange={onChange}
+        />
+      )}
+      {mode === 'stored' && (
+        <Text size="xs" c="dimmed">
+          map
+          {storedHint(propKey, storedSeg, colorSlot)}
+        </Text>
+      )}
+      {mode === 'default' && (
+        <Text size="xs" c="dimmed">
+          {RULE_EFFECT_LOOK_PROPS.includes(propKey)
+            ? defaultLabel
+            : SEG_OVERRIDE_CUSTOM_NUM[propKey]
+              ? `default ${SEG_OVERRIDE_CUSTOM_NUM[propKey].def}`
+              : SEG_OVERRIDE_CUSTOM_BOOL[propKey]
+                ? 'default off'
+                : defaultLabel}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function effectSelectValue(effect, magicband) {
+  const offset = Number(effect?.mbFxOffset);
+  const firstFx = Number(magicband?.firstFx);
+  if (Number.isFinite(offset) && offset >= 0 && Number.isFinite(firstFx) && firstFx >= 0) {
+    return String(Math.round(firstFx) + Math.round(offset));
+  }
+  return effect?.fx >= 0 ? String(effect.fx) : '';
+}
+
+function nextEffectFromFx(effect, raw, magicband) {
+  const id = raw === '' ? -1 : parseInt(String(raw), 10);
+  const firstFx = Number(magicband?.firstFx);
+  const offset = Number.isFinite(firstFx) && id >= firstFx && id <= firstFx + 10
+    ? id - firstFx
+    : -1;
+  const next = { ...effect, fx: offset >= 0 ? -1 : id };
+  if (offset >= 0) next.mbFxOffset = offset;
+  else delete next.mbFxOffset;
+  return next;
+}
+
+function nextEffectFromPal(effect, raw, magicband) {
+  const id = raw === '' ? -1 : parseInt(String(raw), 10);
+  const mbPal = Number(magicband?.pal);
+  const next = { ...effect, pal: id };
+  if (Number.isFinite(mbPal) && id === mbPal) next.mbPalette = true;
+  else delete next.mbPalette;
+  return next;
+}
+
+/** Shared fx/pal/sx/ix editor bound to `rule.effect`. */
+export function RuleEffectLookEditor({
+  effect,
+  effectOptions = [],
+  paletteOptions = [],
+  magicband = null,
+  onChange,
+  showEnable = true,
+}) {
+  const look = effect || createEmptyRuleEffect();
+  const fxOpts = (effectOptions || []).map((e) => ({
+    value: String(e.id),
+    label: e.name,
+    searchText: `${e.id} ${e.name}`,
+  }));
+  const palOpts = (paletteOptions || []).map((p) => ({
+    value: String(p.id),
+    label: p.name,
+    searchText: `${p.id} ${p.name}`,
+  }));
+
+  return (
+    <Stack gap="xs">
+      {showEnable && (
+        <Checkbox
+          label="Set a rule effect"
+          checked={!!look.enabled}
+          onChange={(e) => onChange({ ...look, enabled: e.target.checked })}
+        />
+      )}
+      {look.enabled && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+          <SearchableSelect
+            label="Effect"
+            size="xs"
+            flex={1}
+            value={effectSelectValue(look, magicband)}
+            onChange={(v) => onChange(nextEffectFromFx(look, v, magicband))}
+            options={fxOpts}
+            placeholder="(Solid)"
+            allowEmpty
+          />
+          <SearchableSelect
+            label="Palette"
+            size="xs"
+            flex={1}
+            value={look.mbPalette && Number(magicband?.pal) >= 0
+              ? String(magicband.pal)
+              : (look.pal >= 0 ? String(look.pal) : '')}
+            onChange={(v) => onChange(nextEffectFromPal(look, v, magicband))}
+            options={palOpts}
+            placeholder="(none)"
+            allowEmpty
+          />
+          <Slider
+            label={(val) => `Speed (${val})`}
+            size="md"
+            flex={1}
+            min={0}
+            max={255}
+            value={look.sx ?? 128}
+            onChange={(v) => onChange({ ...look, sx: v })}
+          />
+          <Slider
+            label={(val) => `Intensity (${val})`}
+            size="md"
+            flex={1}
+            min={0}
+            max={255}
+            value={look.ix ?? 128}
+            onChange={(v) => onChange({ ...look, ix: v })}
+          />
+        </SimpleGrid>
+      )}
+    </Stack>
+  );
+}
+
 function SegmentOverrideRow({
   seg,
   ov,
   driven,
+  template,
+  otherSegments,
   effectOptions,
   paletteOptions,
   colorLibrary,
   onSaveToLibrary,
   onChangeOv,
 }) {
-  const [open, setOpen] = useState(false);
+  const matches = segmentLooksLikeTemplate(ov, template);
+  const [open, setOpen] = useState(!matches);
+  const copyOpts = (otherSegments || []).map((s) => ({
+    value: s.id,
+    label: segmentDisplayName(s),
+    searchText: `${s.name || ''} ${s.id}`,
+  }));
+
   return (
     <Paper p="xs" withBorder bg="var(--bg)">
       <Group justify="space-between" mb={open ? 'xs' : 0} wrap="wrap" gap="xs">
@@ -359,68 +622,103 @@ function SegmentOverrideRow({
           </Text>
           {!open && (
             <Text size="xs" c="dimmed">
-              {PROP_COLS.length} properties
+              {matches ? 'same as all-segments look' : 'differs from all-segments look'}
             </Text>
           )}
         </Group>
       </Group>
       {open && (
-        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-          {PROP_COLS.map((col) => {
-            const extracted = driven.has(col.key);
-            const entry = getPropEntry(ov, col.key);
-            return (
-              <PropCell
-                key={col.key}
-                propKey={col.key}
-                label={col.label}
-                colorSlot={(col as any).colorSlot}
-                entry={entry}
-                extracted={extracted}
-                storedSeg={seg}
-                effectOptions={effectOptions}
-                paletteOptions={paletteOptions}
-                colorLibrary={colorLibrary}
-                onSaveToLibrary={onSaveToLibrary}
-                onChange={(nextEntry) => {
-                  if (extracted) return;
-                  onChangeOv(setPropEntry(ov, col.key, nextEntry));
+        <Stack gap="sm">
+          <Group gap="xs" wrap="wrap">
+            <AppButton
+              size="compact-xs"
+              variant="default"
+              onClick={() => {
+                const next = { ...createEmptySegmentOverride(), ...template };
+                SEG_OVERRIDE_FLIP_PROPS.forEach((key) => {
+                  next[key] = ov?.[key] ? { ...ov[key] } : { mode: 'stored' };
+                });
+                onChangeOv(next);
+              }}
+            >
+              Reset to all-segments look
+            </AppButton>
+            {copyOpts.length > 0 && (
+              <SearchableSelect
+                size="xs"
+                w={180}
+                value=""
+                placeholder="Copy from segment"
+                options={copyOpts}
+                allowEmpty
+                onChange={(id) => {
+                  const src = otherSegments.find((s) => s.id === id);
+                  if (!src) return;
+                  onChangeOv({
+                    ...createEmptySegmentOverride(),
+                    ...(src._ov || {}),
+                  });
                 }}
               />
-            );
-          })}
-          {SEG_OVERRIDE_FLIP_PROPS.map((key) => {
-            const label = key === 'rev' ? 'Reverse' : 'Mirror';
-            const inherited = !!seg?.[key];
-            return (
-              <Stack key={key} gap={4}>
-                <Text size="xs" fw={600} c="dimmed">
-                  {label}
-                </Text>
-                <SegmentedControl
-                  size="xs"
-                  fullWidth
-                  value={flipUiValue(ov?.[key])}
-                  onChange={(ui) => onChangeOv(setPropEntry(ov, key, flipEntryFromUi(ui)))}
-                  data={FLIP_OPTS}
-                  styles={{ label: { fontSize: 10, paddingInline: 4 } }}
+            )}
+          </Group>
+          <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
+            {PROP_COLS.map((col) => {
+              const extracted = driven.has(col.key);
+              const entry = getPropEntry(ov, col.key);
+              return (
+                <PropCell
+                  key={col.key}
+                  propKey={col.key}
+                  label={col.label}
+                  colorSlot={(col as any).colorSlot}
+                  entry={entry}
+                  extracted={extracted}
+                  storedSeg={seg}
+                  effectOptions={effectOptions}
+                  paletteOptions={paletteOptions}
+                  colorLibrary={colorLibrary}
+                  onSaveToLibrary={onSaveToLibrary}
+                  onChange={(nextEntry) => {
+                    if (extracted) return;
+                    onChangeOv(setPropEntry(ov, col.key, nextEntry));
+                  }}
                 />
-                <Text size="xs" c="dimmed">
-                  map: {inherited ? 'on' : 'off'}
-                </Text>
-              </Stack>
-            );
-          })}
-        </SimpleGrid>
+              );
+            })}
+            {SEG_OVERRIDE_FLIP_PROPS.map((key) => {
+              const label = key === 'rev' ? 'Reverse' : 'Mirror';
+              const inherited = !!seg?.[key];
+              return (
+                <Stack key={key} gap={4}>
+                  <Text size="xs" fw={600} c="dimmed">
+                    {label}
+                  </Text>
+                  <SegmentedControl
+                    size="xs"
+                    fullWidth
+                    value={flipUiValue(ov?.[key])}
+                    onChange={(ui) => onChangeOv(setPropEntry(ov, key, flipEntryFromUi(ui)))}
+                    data={FLIP_OPTS}
+                    styles={{ label: { fontSize: 10, paddingInline: 4 } }}
+                  />
+                  <Text size="xs" c="dimmed">
+                    map: {inherited ? 'on' : 'off'}
+                  </Text>
+                </Stack>
+              );
+            })}
+          </SimpleGrid>
+        </Stack>
       )}
     </Paper>
   );
 }
 
 /**
- * Segment property sources for a rule.
- * Global: one fx/pal/sx/ix editor replicated to every map segment.
- * Per-segment: expandable row per segment (full property set including blend/colors).
+ * Segment property sources for a rule or preset.
+ * Same look on all segments: one compact grid replicated to every map segment.
+ * Per-segment overrides: expandable row per segment.
  */
 export function SegmentOverrideTable({
   segments = [],
@@ -433,10 +731,16 @@ export function SegmentOverrideTable({
   onSaveToLibrary = undefined,
   onChange,
   headerActions = null,
+  ruleEffect = undefined,
+  magicband = null,
+  onRuleEffectChange = undefined,
+  hideLookFields = false,
 }) {
   const [open, setOpen] = useState(true);
   const overrides = normalizeSegmentOverrides(segmentOverrides);
   const sourceMode = normalizeSegmentSourceMode(segmentSourceMode);
+  const isPresetLook = !onRuleEffectChange;
+  const defaultLabel = isPresetLook ? 'Preset look' : 'Rule effect';
 
   if (!segments.length) return null;
 
@@ -454,18 +758,16 @@ export function SegmentOverrideTable({
     });
   };
 
-  const setSourceMode = (nextMode) => {
-    const mode = normalizeSegmentSourceMode(nextMode);
-    if (mode === 'global') {
-      // Replicate current template (or first segment) so firmware sees identical sources.
+  const setPerSegment = (on) => {
+    if (!on) {
       const template = getGlobalSegmentOverrideTemplate(segments, overrides);
       emit({
-        segmentSourceMode: mode,
+        segmentSourceMode: 'global',
         segmentOverrides: applySegmentOverrideToAll(segments, template, overrides),
       });
       return;
     }
-    emit({ segmentSourceMode: mode });
+    emit({ segmentSourceMode: 'perSegment' });
   };
 
   const template = getGlobalSegmentOverrideTemplate(segments, overrides);
@@ -480,6 +782,20 @@ export function SegmentOverrideTable({
     return keys;
   })();
 
+  const bindRuleEffect = !!onRuleEffectChange && !hideLookFields;
+  const lookCols = hideLookFields
+    ? PROP_COLS.filter((col) => !RULE_EFFECT_LOOK_PROPS.includes(col.key))
+    : PROP_COLS;
+
+  const applyRuleEffect = (nextEffect) => {
+    const wasEnabled = !!ruleEffect?.enabled;
+    const patch: Record<string, unknown> = { effect: nextEffect };
+    if (nextEffect?.enabled && !wasEnabled) {
+      patch.segmentOverrides = applyRuleEffectLookToAll(segments, overrides);
+    }
+    emit(patch);
+  };
+
   return (
     <Paper p="sm" withBorder bg="var(--surface2)">
       <Group justify="space-between" mb={open ? 'xs' : 0} wrap="wrap" gap="xs">
@@ -488,11 +804,11 @@ export function SegmentOverrideTable({
             {open ? '▾' : '▸'}
           </AppButton>
           <Text size="sm" fw={700}>
-            {sourceMode === 'global' ? 'Segment sources' : 'Per-segment sources'}
+            Segment look
           </Text>
           {!open && (
             <Text size="xs" c="dimmed">
-              {sourceMode === 'global' ? 'global' : 'per-segment'}
+              {sourceMode === 'global' ? 'all segments' : 'overrides'}
               {' · '}
               {segments.length} segment{segments.length === 1 ? '' : 's'}
             </Text>
@@ -500,97 +816,129 @@ export function SegmentOverrideTable({
         </Group>
         <Group gap="xs" wrap="wrap">
           {headerActions}
-          <SegmentedControl
-            size="xs"
-            value={sourceMode}
-            onChange={setSourceMode}
-            data={SOURCE_SCOPE_OPTS}
+          <Switch
+            size="sm"
+            label="Per-segment overrides"
+            checked={sourceMode === 'perSegment'}
+            onChange={(e) => setPerSegment(e.currentTarget.checked)}
           />
         </Group>
       </Group>
       {open && (
         <>
+          {bindRuleEffect && (
+            <Stack gap="xs" mb="sm">
+              <RuleEffectLookEditor
+                effect={ruleEffect}
+                effectOptions={effectOptions}
+                paletteOptions={paletteOptions}
+                magicband={magicband}
+                onChange={applyRuleEffect}
+              />
+            </Stack>
+          )}
           {sourceMode === 'global' ? (
             <>
               <Text size="xs" c="dimmed" mb="sm">
-                Effect, palette, speed, intensity, and WLED custom vars (c1/c2 0–255, c3 0–31,
-                o1–o3) apply to every segment in this map. Switch to Per-segment for blend/colors or
-                different values per strip. Extract targets still win per field when set below.
-                Reverse/Mirror are per-segment — switch to Per-segment to override.
+                One look applies to every segment in this map. Turn on Per-segment overrides to
+                change a single strip. Extract targets still win per field. Reverse and Mirror stay
+                per segment — turn on overrides to change them. MagicBand roles (outer, inner, LED
+                0–4) live on the Segment Map.
               </Text>
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                {GLOBAL_PROP_COLS.map((col) => {
+                {lookCols.map((col) => {
                   const extracted = globalDriven.has(col.key);
                   const entry = getPropEntry(template, col.key);
+                  const allowDefault = true;
                   return (
-                    <PropCell
+                    <GlobalPropCell
                       key={col.key}
                       propKey={col.key}
                       label={col.label}
+                      colorSlot={(col as any).colorSlot}
                       entry={entry}
                       extracted={extracted}
                       storedSeg={storedHint}
+                      defaultLabel={
+                        RULE_EFFECT_LOOK_PROPS.includes(col.key) ? defaultLabel : 'Default'
+                      }
+                      allowDefault={allowDefault}
                       effectOptions={effectOptions}
                       paletteOptions={paletteOptions}
                       colorLibrary={colorLibrary}
                       onSaveToLibrary={onSaveToLibrary}
                       onChange={(nextEntry) => {
                         if (extracted) return;
-                        emit({
+                        const patch: Record<string, unknown> = {
                           segmentOverrides: patchGlobalSegmentProp(
                             segments,
                             overrides,
                             col.key,
                             nextEntry,
                           ),
-                        });
+                        };
+                        if (
+                          nextEntry?.mode === 'default'
+                          && RULE_EFFECT_LOOK_PROPS.includes(col.key)
+                          && onRuleEffectChange
+                          && !ruleEffect?.enabled
+                        ) {
+                          patch.effect = {
+                            ...(ruleEffect || createEmptyRuleEffect()),
+                            enabled: true,
+                          };
+                        }
+                        emit(patch);
                       }}
                     />
                   );
                 })}
               </SimpleGrid>
-              <Group gap="xs" mt="sm">
-                <AppButton
-                  size="compact-xs"
-                  variant="default"
-                  onClick={() => {
-                    const next = {
-                      ...createEmptySegmentOverride(),
-                      ...template,
-                      fx: { mode: 'default' },
-                      pal: { mode: 'default' },
-                      sx: { mode: 'default' },
-                      ix: { mode: 'default' },
-                    };
-                    emit({ segmentOverrides: applySegmentOverrideToAll(segments, next, overrides) });
-                  }}
-                >
-                  Use rule.effect for all four
-                </AppButton>
-                <AppButton
-                  size="compact-xs"
-                  variant="default"
-                  onClick={() => {
-                    const next = {
-                      ...createEmptySegmentOverride(),
-                      ...template,
-                      fx: { mode: 'stored' },
-                      pal: { mode: 'stored' },
-                      sx: { mode: 'stored' },
-                      ix: { mode: 'stored' },
-                    };
-                    emit({ segmentOverrides: applySegmentOverrideToAll(segments, next, overrides) });
-                  }}
-                >
-                  Use map stored for all four
-                </AppButton>
-              </Group>
+              {!hideLookFields && (
+                <Group gap="xs" mt="sm">
+                  <AppButton
+                    size="compact-xs"
+                    variant="default"
+                    onClick={() => {
+                      const patch: Record<string, unknown> = {
+                        segmentOverrides: applyRuleEffectLookToAll(segments, overrides),
+                      };
+                      if (onRuleEffectChange && !ruleEffect?.enabled) {
+                        patch.effect = {
+                          ...(ruleEffect || createEmptyRuleEffect()),
+                          enabled: true,
+                        };
+                      }
+                      emit(patch);
+                    }}
+                  >
+                    {isPresetLook ? 'Use preset look for effect, palette, speed, intensity' : 'Use rule effect for all four'}
+                  </AppButton>
+                  <AppButton
+                    size="compact-xs"
+                    variant="default"
+                    onClick={() => {
+                      const next = {
+                        ...createEmptySegmentOverride(),
+                        ...template,
+                        fx: { mode: 'stored' },
+                        pal: { mode: 'stored' },
+                        sx: { mode: 'stored' },
+                        ix: { mode: 'stored' },
+                      };
+                      emit({ segmentOverrides: applySegmentOverrideToAll(segments, next, overrides) });
+                    }}
+                  >
+                    Use map stored for all four
+                  </AppButton>
+                </Group>
+              )}
             </>
           ) : (
             <>
               <Text size="xs" c="dimmed" mb="sm">
-                Choose where each property comes from for this rule only. Custom values stay on the
-                rule — they do not edit the shared segment map. Extracted fields are set via extract
+                Choose where each property comes from for this rule only. Custom values stay here —
+                they do not edit the shared segment map. Extracted fields are set via extract
                 targets below.
               </Text>
               <Stack gap="sm">
@@ -601,12 +949,20 @@ export function SegmentOverrideTable({
                     seg.maskAssignment || '',
                   );
                   const ov = overrides[seg.id] || createEmptySegmentOverride();
+                  const others = segments
+                    .filter((s) => s.id !== seg.id)
+                    .map((s) => ({
+                      ...s,
+                      _ov: overrides[s.id] || createEmptySegmentOverride(),
+                    }));
                   return (
                     <SegmentOverrideRow
                       key={seg.id}
                       seg={seg}
                       ov={ov}
                       driven={driven}
+                      template={template}
+                      otherSegments={others}
                       effectOptions={effectOptions}
                       paletteOptions={paletteOptions}
                       colorLibrary={colorLibrary}

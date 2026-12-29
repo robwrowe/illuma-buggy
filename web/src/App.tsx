@@ -17,6 +17,7 @@ import { ShotBoxPage } from './components/presets/ShotBoxPage';
 import { SettingsTab } from './components/settings/SettingsTab';
 import { ShowsTab } from './components/shows/ShowsTab';
 import { LS_KEY, LS_PRE_IMPORT, LS_PROFILES, migrateConfig } from './lib/config';
+import { setDualSendLiveConfig } from './lib/ble/wandLabDualSend';
 import { loadGoogleMaps } from './lib/googleMaps';
 import { tabFromPathname } from './lib/routes';
 import type { AppData, AppDataUpdate } from './types/app';
@@ -56,6 +57,10 @@ export function App() {
   const [importUndo, setImportUndo] = useState<AppData | null>(null);
   // Prompt for Maps key only when visiting Map without a key configured.
   const keyModalOpened = tab === 'map' && !mapsKey;
+
+  useEffect(() => {
+    setDualSendLiveConfig(data);
+  }, [data]);
 
   // Only load Maps JS when the Map tab is visited (not on every app start).
   useEffect(() => {

@@ -23,8 +23,6 @@ import { EMPTY_FINDING_FORM, formAfterLog } from '../../lib/sheets/wandLabFindin
 import { postLogEntryToSheets, serializeByteTags } from '../../lib/sheets/wandLabSheetsClient';
 import { DEFAULT_MB_MAPPING, normalizeMbMapping } from '../../lib/ble/mbMapping';
 import { EMPTY_ANALYZER_SESSION, WandLabAnalyzerTab } from './WandLabAnalyzerTab';
-import { WandLabTailBuilderTab } from './WandLabTailBuilderTab';
-import { WandLabFuzzTab } from './WandLabFuzzTab';
 import { WandLabCapturePaste } from './WandLabCapturePaste';
 import { WandLabLogPanel } from './WandLabLogPanel';
 import { WandLabPacketSequence } from './WandLabPacketSequence';
@@ -35,6 +33,7 @@ import { SweepByteIndex, WandLabSweepPanel } from './WandLabSweepPanel';
 import { SweepQueuePanel } from './SweepQueuePanel';
 import { useWaveClassifierBackend } from '../../lib/ble/useWaveClassifierBackend';
 import { WandLabByteBitsEditor } from './WandLabByteBitsEditor';
+import { WandLabDualSendControls } from './WandLabDualSendControls';
 import { useWandLabUiState } from '../../lib/ble/wandLabUiState';
 
 const LAB_TABS = WAND_LAB_SECTIONS;
@@ -74,7 +73,9 @@ export function WandLabTab({ data, update }) {
   const setLabTab = (v) => { if (v) navigate(`/wandlab/${v}`); };
 
   useEffect(() => {
-    if (section === 'log') navigate('/wandlab/quick', { replace: true });
+    if (section === 'log' || section === 'tail' || section === 'fuzz') {
+      navigate('/wandlab/quick', { replace: true });
+    }
   }, [section, navigate]);
 
   const lab = data.wandLab || DEFAULT_DATA.wandLab;
@@ -450,13 +451,14 @@ export function WandLabTab({ data, update }) {
             placeholder="illuma-wandsim.local (or IP address)"
             onChange={(e) => update({ wandLab: { ...lab, simIp: e.target.value.trim() } })}
           />
+          <WandLabDualSendControls />
           <TextInput
             label="Wave-classifier backend"
             value={wcBackend.baseUrl}
             placeholder="http://localhost:8420"
             description={
               wcBackend.available
-                ? 'Backend reachable — Observe is enabled in Tail Builder, Packet Sequence, and Analyzer.'
+                ? 'Backend reachable — Observe is enabled in Packet Sequence and Analyzer.'
                 : wcBackend.disabledTip
             }
             onChange={(e) => wcBackend.setBaseUrl(e.target.value.trim() || 'http://localhost:8420')}
@@ -590,7 +592,7 @@ export function WandLabTab({ data, update }) {
                     value={SW_FX_PRESET_BYTES[presetKey] ? presetKey : ''}
                     allowEmpty
                     onChange={loadPreset}
-                    placeholder={presetKey.startsWith('mb:') || presetKey === 'sequence' || presetKey === 'paste' || presetKey === 'tail-builder' ? presetKey : 'Load show preset…'}
+                    placeholder={presetKey.startsWith('mb:') || presetKey === 'sequence' || presetKey === 'paste' ? presetKey : 'Load show preset…'}
                     options={Object.keys(SW_FX_PRESET_BYTES).map((k) => ({ value: k, label: k, searchText: k }))}
                   />
                 </Field>
@@ -608,105 +610,12 @@ export function WandLabTab({ data, update }) {
               </Stack>
             </Tabs.Panel>
 
-            <Tabs.Panel value="tail" pt="md">
-              <WandLabTailBuilderTab
-                simIp={lab.simIp}
-                onStatus={setStatus}
-                onSendPacket={sendBytes}
-                onLoadToByteEditor={(arr) => { setByteArray(arr, 'tail-builder'); setLabTab('bytes'); }}
-                onSendToAnalyzer={(tails) => {
-                  const now = Date.now();
-                  const packets = (tails || [])
-                    .filter((t) => t?.bytes?.length)
-                    .map((t, i) => ({
-                      id: `tail-${now}-${i}`,
-                      hex: bytesToHex(t.bytes),
-                      bytes: [...t.bytes],
-                    }));
-                  if (!packets.length) {
-                    setStatus('No tails to send to Analyze');
-                    return;
-                  }
-                  setAnalyzerImportSeed({
-                    key: `tail-${now}`,
-                    strip8301: false,
-                    packets,
-                  });
-                  setLabTab('analyze');
-                }}
-                onLogTail={(pkt, meta) => {
-                  if (!pkt?.bytes?.length) return;
-                  const hex = bytesToHex(pkt.bytes);
-                  const n = meta?.rowCount || 1;
-                  const i = (meta?.rowIdx ?? 0) + 1;
-                  addLogEntry({
-                    presetKey: 'tail-builder',
-                    forceNew: true,
-                    snapshot: {
-                      kind: 'single',
-                      presetKey: 'tail-builder',
-                      bytes: hex,
-                      origBytes: hex,
-                    },
-                  });
-                  setLogCollapsed(false);
-                  setStatus(`Logged tail ${i}/${n} in observation log`);
-                }}
-              />
-            </Tabs.Panel>
-
-            <Tabs.Panel value="fuzz" pt="md">
-              <WandLabFuzzTab
-                simIp={lab.simIp}
-                onStatus={setStatus}
-                onSendPacket={sendBytes}
-                onGoToTailBuilder={() => setLabTab('tail')}
-                onSendToAnalyzer={(tails) => {
-                  const now = Date.now();
-                  const packets = (tails || [])
-                    .filter((t) => t?.bytes?.length)
-                    .map((t, i) => ({
-                      id: `fuzz-${now}-${i}`,
-                      hex: bytesToHex(t.bytes),
-                      bytes: [...t.bytes],
-                    }));
-                  if (!packets.length) {
-                    setStatus('No tails to send to Analyze');
-                    return;
-                  }
-                  setAnalyzerImportSeed({
-                    key: `fuzz-${now}`,
-                    strip8301: false,
-                    packets,
-                  });
-                  setLabTab('analyze');
-                }}
-                onLogTail={(pkt, meta) => {
-                  if (!pkt?.bytes?.length) return;
-                  const hex = bytesToHex(pkt.bytes);
-                  const n = meta?.rowCount || 1;
-                  const i = (meta?.rowIdx ?? 0) + 1;
-                  addLogEntry({
-                    presetKey: 'fuzz',
-                    forceNew: true,
-                    snapshot: {
-                      kind: 'single',
-                      presetKey: 'fuzz',
-                      bytes: hex,
-                      origBytes: hex,
-                    },
-                  });
-                  setLogCollapsed(false);
-                  setStatus(`Logged fuzz tail ${i}/${n} in observation log`);
-                }}
-              />
-            </Tabs.Panel>
-
             <Tabs.Panel value="sequence" pt="md">
               <WandLabPacketSequence
                 simIp={lab.simIp}
                 packets={sequencePackets}
                 setPackets={setSequencePackets}
+                mapping={mb}
                 onStatus={setStatus}
                 onLoadToEditor={loadFromSequence}
                 onSequenceComplete={(payload) => addLogEntry(payload)}

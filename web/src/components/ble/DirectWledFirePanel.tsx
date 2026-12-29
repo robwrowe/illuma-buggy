@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ColorInput, Group, NumberInput, Paper, Stack, Switch, Text, TextInput } from '@mantine/core';
+import { Checkbox, ColorInput, Group, NumberInput, Paper, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { AppButton } from '../shared/styles';
 import { mbPaletteLabel } from '../../lib/ble/mbConstants';
 import { formatExtractTargetLabel } from '../../lib/ble/e9Decode';
@@ -11,7 +11,9 @@ import {
   extractFireControls,
   saveDirectFireChoice,
 } from '../../lib/ble/directWledFire';
+import { readSendShowDuration, writeSendShowDuration } from '../../lib/ble/mbShowDuration';
 import { postWledState } from '../../lib/wled/capture';
+import { fetchMagicBandIds } from '../../lib/wled/catalog';
 
 function choiceFor(ex, index, overrides, colorIndex, colorCount) {
   const base: any = defaultExtractChoice(ex, colorIndex, colorCount);
@@ -41,6 +43,8 @@ export function DirectWledFirePanel({
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState('');
   const [statusOk, setStatusOk] = useState(false);
+  const [sendShowDuration, setSendShowDuration] = useState(() => readSendShowDuration());
+  const needsMagicBand = Number(rule?.effect?.mbFxOffset) >= 0 || !!rule?.effect?.mbPalette;
 
   const extracts = Array.isArray(rule?.extract) ? rule.extract : [];
   const colorIndexes = colorStandInIndexes(extracts);
@@ -75,12 +79,15 @@ export function DirectWledFirePanel({
     setSending(true);
     setStatus('');
     try {
+      const magicband = needsMagicBand ? await fetchMagicBandIds(host) : null;
       const payload = buildDirectRuleWledPayload({
         rule,
         segmentMaps,
         presets,
         choices,
+        magicband,
       });
+      // Rule fire has no packet v0/v1, so there is no computed on-time to post.
       await postWledState(host, payload);
       setStatusOk(true);
       setStatus(`Sent to ${host}. The strip holds this look.`);
@@ -131,6 +138,18 @@ export function DirectWledFirePanel({
             styles={{ input: { fontFamily: 'monospace' } }}
             w={180}
           />
+          {needsMagicBand && (
+            <Checkbox
+              label="Send show duration"
+              checked={sendShowDuration}
+              onChange={(e) => {
+                const on = e.currentTarget.checked;
+                writeSendShowDuration(on);
+                setSendShowDuration(on);
+              }}
+              description="This rule fire has no packet timing, so the look stays up. Wand Lab show posts use this same flag."
+            />
+          )}
           {!segmentMap && rows.length > 0 && (
             <Text size="xs" c="orange">
               Set a segment map so extract targets have a segment to land on.
